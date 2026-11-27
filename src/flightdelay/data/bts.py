@@ -1,22 +1,17 @@
 """Fetch the full BTS flight network and preserve the raw fields used in cleaning."""
 
-import logging
-from hashlib import file_digest, sha256
+from functools import partial
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from zipfile import BadZipFile, ZipFile
 
 import pandas as pd
-import requests
 
 from flightdelay.config import Config
-from flightdelay.data.downloads import record_download, recorded_checksum
+from flightdelay.data.downloads import cache_source
 
 
 _BASE_URL = "https://transtats.bts.gov/PREZIP"
 _FILE_PREFIX = "On_Time_Reporting_Carrier_On_Time_Performance_1987_present"
-_CHUNK_SIZE = 1024 * 1024
-_LOG = logging.getLogger(__name__)
 
 # Keep local HHMM values, including 2400 and leading zeroes, for time-zone
 # normalization in the cleaning stage. Cancelled flights may lack outcomes.
@@ -61,38 +56,31 @@ def read_bts_month(zip_path: str | Path) -> pd.DataFrame:
     return flights.loc[:, list(BTS_COLUMNS)]
 
 
-def _validate_archive(path: Path) -> None:
+def _validate_archive(path: Path, year: int, month: int) -> int:
+    """Check the ZIP CRC, required fields, and year/month for every source row."""
     with ZipFile(path) as archive:
-        _flight_csv(archive)
-        damaged_member = archive.testzip()
-        if damaged_member is not None:
-            raise BadZipFile(f"Bad CRC for {damaged_member} in {path}")
-
-
-def _download_archive(url: str, path: Path) -> str:
-    """Stream an archive to a temporary file and publish only a complete ZIP."""
-    digest = sha256()
-    with NamedTemporaryFile(dir=path.parent, suffix=".part", delete=False) as temp:
-        temp_path = Path(temp.name)
-        try:
-            with requests.get(url, stream=True, timeout=(15, 120)) as response:
-                response.raise_for_status()
-                for chunk in response.iter_content(chunk_size=_CHUNK_SIZE):
-                    temp.write(chunk)
-                    digest.update(chunk)
-            temp.close()
-            _validate_archive(temp_path)
-            temp_path.replace(path)
-        finally:
-            temp.close()
-            temp_path.unlink(missing_ok=True)
-    return digest.hexdigest()
+        member = _flight_csv(archive)
+        with archive.open(member) as source:
+            header = pd.read_csv(source, nrows=0)
+        missing = set((*BTS_COLUMNS, "Year", "Month")).difference(header.columns)
+        if missing:
+            raise ValueError(f"Missing BTS fields: {', '.join(sorted(missing))}")
+        with archive.open(member) as source:
+            chunks = pd.read_csv(source, usecols=["Year", "Month"], chunksize=100_000)
+            rows = 0
+            for chunk in chunks:
+                matches_period = chunk["Year"].eq(year) & chunk["Month"].eq(month)
+                if not matches_period.fillna(False).all():
+                    raise ValueError(f"BTS Year/Month does not match requested {year}-{month:02d}")
+                rows += len(chunk)
+            if not rows:
+                raise ValueError(f"BTS archive has no rows for {year}-{month:02d}")
+    return rows
 
 
 def download_bts(cfg: Config) -> list[Path]:
     """Download the configured months in order and record each ZIP's provenance."""
     raw = cfg.paths["raw"]
-    raw.mkdir(parents=True, exist_ok=True)
     manifest = raw.parent / "MANIFEST.md"
     months = pd.period_range(
         cfg.window_start.date(), cfg.window_end.date(), freq="M"
@@ -101,28 +89,6 @@ def download_bts(cfg: Config) -> list[Path]:
     for month in months:
         url = bts_url(month.year, month.month)
         path = raw / url.rsplit("/", 1)[-1]
-        saved_checksum = recorded_checksum(manifest, path, url)
-        checksum = None
-        if path.exists():
-            with path.open("rb") as saved:
-                checksum = file_digest(saved, "sha256").hexdigest()
-            if checksum == saved_checksum:
-                _LOG.info("Using cached %s", path.name)
-                paths.append(path)
-                continue
-            if saved_checksum is None:
-                # Recover provenance when a run saved the ZIP before the manifest.
-                try:
-                    _validate_archive(path)
-                except BadZipFile:
-                    checksum = None
-            else:
-                _LOG.warning("Checksum mismatch in %s", path.name)
-                checksum = None
-        if checksum is None:
-            _LOG.info("Downloading %s", path.name)
-            checksum = _download_archive(url, path)
-        record_download(manifest, path, url, checksum)
-        paths.append(path)
-
+        validate = partial(_validate_archive, year=month.year, month=month.month)
+        paths.append(cache_source(url, path, validate, manifest))
     return paths
