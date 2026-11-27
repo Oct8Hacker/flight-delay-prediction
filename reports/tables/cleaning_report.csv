@@ -5,8 +5,12 @@ dropped_missing_dep_delay,0
 dropped_unknown_origin_tz,0
 dropped_invalid_schedule,0
 dropped_invalid_flight_number,0
+schedule_dropped_unknown_origin_tz,0
+schedule_dropped_invalid_schedule,0
+schedule_dropped_invalid_flight_number,0
 duplicate_rows,0
 missing_or_invalid_tail,0
 missing_elapsed_time,1
 diverted_kept,25740
 output_rows,10172609
+schedule_output_rows,10309218
