@@ -147,6 +147,23 @@ def test_no_outcome_like_in_features(stubs, flights, weather, cfg):
 # ---------------------------------------------------------------- refusing bad builders
 
 
+def test_g1_receives_the_time_zones(flights, weather, cfg, monkeypatch):
+    from tests.fixtures.stub_builders import G1_AUDIT_ROWS, build_g1_schedule
+
+    seen = {}
+
+    def spy(targets, *, tz):  # PR #14: build_g1_schedule(targets, *, tz)
+        seen["tz"] = tz
+        return build_g1_schedule(targets, tz=tz)
+
+    install_stubs(monkeypatch, G1=(spy, G1_AUDIT_ROWS))
+    df = _build(flights, weather, cfg)
+    assert seen["tz"] == _AIRPORTS
+    # the stand-in's local hour uses those zones (Chicago is UTC-6 in early March)
+    ord_row = df.loc[df["origin"].eq("ORD")].iloc[0]
+    assert ord_row["g1_hour_local"] == ord_row["sched_dep_utc"].tz_convert("America/Chicago").hour
+
+
 def test_missing_builder_names_group_and_module(flights, weather, cfg, monkeypatch):
     install_stubs(monkeypatch, groups=("G2", "G3", "G4"))  # no G1
     monkeypatch.delitem(__import__("sys").modules, "flightdelay.features.schedule", raising=False)
