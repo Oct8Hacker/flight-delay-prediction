@@ -6,7 +6,7 @@ dropped_unknown_origin_tz,0
 dropped_invalid_schedule,0
 dropped_invalid_flight_number,0
 duplicate_rows,0
-missing_or_invalid_tail,173437
+missing_or_invalid_tail,0
 missing_elapsed_time,1
 diverted_kept,25740
 output_rows,10172609

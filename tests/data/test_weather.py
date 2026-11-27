@@ -64,14 +64,14 @@ def test_download_asos_requests_utc_and_caches_csv(tmp_path, asos_csv, monkeypat
     data = tmp_path / "asos"
     requested = []
 
-    def fetch(url, *, stream, timeout):
+    def fetch(self, url, *, stream, timeout):
         requested.append(url)
         response = requests.Response()
         response.status_code = 200
         response.raw = BytesIO(asos_csv.read_bytes())
         return response
 
-    monkeypatch.setattr(requests, "get", fetch)
+    monkeypatch.setattr(requests.Session, "get", fetch)
     start, end = date(2024, 6, 30), date(2024, 7, 1)
     path = download_asos("ATL", start, end, data)
 
@@ -107,7 +107,7 @@ def test_weather_cli_builds_parquet_and_records_source(tmp_path, asos_csv, monke
     stations = tmp_path / "airports_top30.txt"
     stations.write_text("ATL\n", encoding="utf-8")
 
-    def fetch(url, *, stream, timeout):
+    def fetch(self, url, *, stream, timeout):
         query = parse_qs(urlsplit(url).query)
         assert query["month2"] == ["7"]
         assert query["day2"] == ["1"]
@@ -116,7 +116,7 @@ def test_weather_cli_builds_parquet_and_records_source(tmp_path, asos_csv, monke
         response.raw = BytesIO(asos_csv.read_bytes())
         return response
 
-    monkeypatch.setattr(requests, "get", fetch)
+    monkeypatch.setattr(requests.Session, "get", fetch)
     monkeypatch.setattr(download_data, "load_config", lambda _: cfg)
     monkeypatch.setattr(
         sys, "argv", ["download_data.py", "--source", "weather", "--airports-file", str(stations)]
@@ -129,3 +129,14 @@ def test_weather_cli_builds_parquet_and_records_source(tmp_path, asos_csv, monke
     assert weather["obs_utc"].dt.date.tolist() == [date(2024, 6, 30)] * 2
     manifest = (tmp_path / "MANIFEST.md").read_text(encoding="utf-8")
     assert "| asos_ATL_2024-06-30_2024-07-01.csv | https://" in manifest
+
+
+def test_missing_height_for_reported_ceiling_stays_missing(asos_csv):
+    from flightdelay.data.weather import clean_asos
+
+    raw = pd.read_csv(asos_csv)
+    raw.loc[0, ["skyl2", "skyl3"]] = "M"
+    cleaned = clean_asos(raw)
+
+    assert pd.isna(cleaned.loc[0, "ceiling_ft"])
+    assert cleaned.loc[1, "ceiling_ft"] == 99999

@@ -74,9 +74,9 @@ def clean_asos(raw: pd.DataFrame) -> pd.DataFrame:
     heights = raw[_HEIGHT_FIELDS].apply(pd.to_numeric, errors="coerce")
     ceiling_layers = raw[_COVERAGE_FIELDS].isin(["BKN", "OVC", "VV"])
     ceiling_layers.columns = _HEIGHT_FIELDS
-    weather["ceiling_ft"] = heights.where(ceiling_layers).min(axis=1).fillna(99999).astype(
-        "float32"
-    )
+    weather["ceiling_ft"] = heights.where(ceiling_layers).min(axis=1).where(
+        ceiling_layers.any(axis=1), 99999
+    ).astype("float32")
     # Trace is a measured amount below the reporting precision. Keep it distinct
     # from missing data by storing zero inches.
     precip = pd.to_numeric(raw["p01i"], errors="coerce")
