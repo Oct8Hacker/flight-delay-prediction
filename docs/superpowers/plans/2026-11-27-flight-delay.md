@@ -38,6 +38,7 @@ src/flightdelay/data/airports.py     airport → tz, station
 src/flightdelay/data/weather.py      IEM ASOS download + clean
 src/flightdelay/clean.py             BTS cleaning → flights table (UTC)
 src/flightdelay/features/{schedule,history,congestion,weather,rotation,build}.py
+src/flightdelay/features/leak.py     as-of check + corruption check, reused by every group
 src/flightdelay/audit.py             column audit table
 src/flightdelay/split.py             dev/test masks + rolling folds
 src/flightdelay/models/registry.py   build_model, MODEL_NAMES, CAT handling
@@ -122,7 +123,7 @@ docs/brief/  docs/superpowers/{specs,plans}/  data/ (git-ignored) data/MANIFEST.
 ### Task 10: Build dataset + column audit
 **Files:** `features/build.py`, `src/flightdelay/audit.py`, `scripts/build_dataset.py` (stage `features`), `tests/test_build_and_audit.py`
 **Interfaces — Produces:** `build_features(flights, weather, cfg, checkpoint_h: float) -> DataFrame` = meta columns `META_COLS = [flight_id, sched_dep_utc, origin, late, dep_delay_min]` + all `g1_…g5_` columns, for target rows. Saved as `data/processed/features_T{h}h.parquet`. `feature_groups(df) -> dict[str, list[str]]` by prefix. `CAT_COLS = [g1_carrier, g1_origin, g1_dest]`. `COLUMN_AUDIT: list[AuditRow(column, source, audit_type, justification)]` covers every raw BTS column (including excluded outcome-like ones) and every feature. `write_audit_table(path)` → `reports/tables/column_audit.{csv,md}`.
-- [ ] Tests: `test_every_feature_is_audited`. `test_no_outcome_like_in_features` (audit_type `outcome-like` ∩ feature cols = ∅). `test_meta_not_in_features`. `test_end_to_end_leak` (synthetic flights; corrupt every event after T for each target, rebuild, and assert features are unchanged). **This is the key leak test.**
+- [ ] Tests: `test_every_feature_is_audited`. `test_no_outcome_like_in_features` (audit_type `outcome-like` ∩ feature cols = ∅). `test_meta_not_in_features`. `test_end_to_end_leak` (synthetic flights; corrupt every event after T for each target, rebuild, and assert features are unchanged). **This is the key leak test.** Built on `leak.assert_no_future_dependence` (corruption) plus `leak.assert_asof_before_T` (as-of stamps) on the combined table.
 - [ ] Implement, pass, commit. Run both checkpoints on the real data. Record the row counts.
 
 ### Task 11: Models, search spaces, metrics, CV runner
@@ -185,6 +186,8 @@ docs/brief/  docs/superpowers/{specs,plans}/  data/ (git-ignored) data/MANIFEST.
 | Taneesh | **G3 Congestion** (Task 7) | 11b boosting models (AdaBoost, sklearn GB, XGBoost, LightGBM, CatBoost), 14 + 15 analyses | Om |
 
 - Every feature builder follows the same contract: `build_gX(targets, flights_or_weather, T) -> DataFrame` aligned to `targets.index`, all columns prefixed `gX_`, a `test_gX_matches_naive` brute-force check, and that group's rows added to `COLUMN_AUDIT` (Hrishabh merges them in Task 10).
+- **As-of stamps (leak contract):** next to every feature `gX_name` the builder returns `asof__gX_name` (tz-aware UTC): the latest source-event time the value depends on. Use `leak.known_in_advance(index)` for schedule/calendar-only features. NaT is allowed only where the value is NaN. The `asof__` prefix never matches `^g[1-5]_`, so it can't reach a model; `build_features` checks the stamps, then drops them.
+- Each group's tests call both checks from `flightdelay.features.leak` on its builder: `assert_asof_before_T(build_gX(...), T)` and `assert_no_future_dependence(build_gX, targets, events, T, FLIGHT_OUTCOMES | WEATHER_OUTCOMES)`. The second check scrambles every outcome after T and asserts the features don't change.
 - Task 6 is split into **6a G1** (`features/schedule.py`, tests `test_g1_*`) and **6b G2** (`features/history.py`, tests `test_g2_*`). Same specs as written in Task 6.
 - Task 11 is split into **11a** (Om: `registry.py` framework, `spaces.py`, `evaluate.py`, and the non-boosting models) and **11b** (Taneesh: adds the 5 boosting entries to `registry.py`/`spaces.py` behind the same `build_model` interface). 11b's PR goes after 11a merges.
 
