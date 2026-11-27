@@ -11,6 +11,7 @@ import pytest
 
 from flightdelay.config import load_config
 from flightdelay.features.leak import (
+    LeakError,
     assert_asof_before_T,
     assert_no_future_dependence,
     strip_asof,
@@ -541,21 +542,33 @@ def test_checkpoints_cover_config():
     assert CHECKPOINTS == [12, 6, 3, 1, 0.5]
 
 
-@pytest.mark.parametrize("hours", CHECKPOINTS)
-def test_g5_passes_corruption_check(synth, hours):
-    T = synth["sched_dep_utc"] - pd.Timedelta(hours=hours)
-    g5 = partial(build_g5_rotation, tz=_AIRPORTS)
-    assert_no_future_dependence(g5, synth, synth, T, sample=30, seed=int(hours * 10), tz=_AIRPORTS)
-
-
-def test_g5_passes_corruption_check_with_schedule(synth):
-    """With a raw schedule (cancelled legs included) as the event table, G5 must not read the
-    undated ``cancelled`` flag. The check scrambles it on every row."""
-    schedule = synth.copy()
-    schedule["cancelled"] = synth.index % 9 == 4
+def _raw_style_schedule(flights):
+    """The synthetic flights as a raw schedule: every ninth leg cancelled (no actual times)."""
+    schedule = flights.copy()
+    schedule["cancelled"] = flights.index % 9 == 4
     for c in ["actual_dep_utc", "actual_arr_utc", "dep_delay_min", "arr_delay_min"]:
         schedule.loc[schedule["cancelled"], c] = pd.NA
+    return schedule
+
+
+@pytest.mark.parametrize("hours", CHECKPOINTS)
+def test_g5_passes_corruption_check(synth, hours):
+    """G5 chains on the raw schedule, whose rows are known in advance, so the check keeps its
+    rows fixed. It still scrambles every outcome after T and the undated ``cancelled`` flag on
+    every row, which G5 must not read."""
+    schedule = _raw_style_schedule(synth)
     targets = synth.loc[~schedule["cancelled"]]
-    T = targets["sched_dep_utc"] - H
+    T = targets["sched_dep_utc"] - pd.Timedelta(hours=hours)
     g5 = lambda t, events, T: build_g5_rotation(t, None, T, tz=_AIRPORTS, schedule=events)  # noqa: E731
-    assert_no_future_dependence(g5, targets, schedule, T, sample=30, tz=_AIRPORTS)
+    assert_no_future_dependence(g5, targets, schedule, T, sample=30, seed=int(hours * 10), tz=_AIRPORTS,
+                                rows_known_in_advance=True)
+
+
+@pytest.mark.parametrize("hours", [6, 1])
+def test_g5_fallback_without_schedule_fails_the_leak_check(synth, hours):
+    """By design: chaining on the cleaned flights uses which rows exist after T (a flight that
+    has not departed by T may still be cancelled), and the corruption check varies those rows."""
+    T = synth["sched_dep_utc"] - pd.Timedelta(hours=hours)
+    g5 = partial(build_g5_rotation, tz=_AIRPORTS)
+    with pytest.raises(LeakError):
+        assert_no_future_dependence(g5, synth, synth, T, sample=30, seed=int(hours * 10), tz=_AIRPORTS)

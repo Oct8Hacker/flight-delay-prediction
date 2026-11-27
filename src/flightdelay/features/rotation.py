@@ -108,8 +108,10 @@ def build_g5_rotation(
 
     ``tz`` maps origin IATA -> IANA zone. ``schedule`` is the raw schedule from
     ``clean.clean_bts_with_schedule`` and is the chain. ``schedule=None`` chains on the
-    cleaned flights and skips cancelled legs; tests only. The production build always passes
-    the raw schedule and fails without it. ``max_gap_h`` defaults to ``rotation_max_gap_h``.
+    cleaned flights and skips cancelled legs; tests only. It fails the leak check by design:
+    whether a cleaned row exists after T is not known at T, and the corruption check varies
+    those rows. The production build always passes the raw schedule and fails without it.
+    ``max_gap_h`` defaults to ``rotation_max_gap_h``.
     """
     if max_gap_h is None:
         from flightdelay.config import load_config
