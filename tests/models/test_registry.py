@@ -29,3 +29,9 @@ def test_decision_tree(features):
     model.fit(features, np.arange(len(features)) % 2)
     future = features.iloc[:1].assign(g1_origin="unseen", g1_distance=np.nan)
     assert np.isclose(model.predict_proba(future).sum(), 1)
+
+def test_random_forest(features):
+    model = build_model("random_forest", {"n_estimators": 3}, 17)
+    model.fit(features, np.arange(len(features)) % 2)
+    assert model["model"].random_state == 17
+    assert np.isfinite(model.predict_proba(features)).all()

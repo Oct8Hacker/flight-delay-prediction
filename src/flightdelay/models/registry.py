@@ -5,6 +5,7 @@ from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import OrdinalEncoder
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.dummy import DummyClassifier
 from sklearn.pipeline import Pipeline
@@ -65,4 +66,11 @@ def _decision_tree(params, seed):
 
 
 MODEL_BUILDERS["decision_tree"] = _decision_tree
+MODEL_NAMES = list(MODEL_BUILDERS)
+
+def _random_forest(params, seed):
+    return _tree_pipeline(RandomForestClassifier(random_state=seed, **params))
+
+
+MODEL_BUILDERS["random_forest"] = _random_forest
 MODEL_NAMES = list(MODEL_BUILDERS)

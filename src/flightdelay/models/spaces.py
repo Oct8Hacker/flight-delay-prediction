@@ -16,3 +16,15 @@ def _decision_tree(trial):
 
 
 SEARCH_SPACES["decision_tree"] = _decision_tree
+
+def _random_forest(trial):
+    return {
+        "n_estimators": trial.suggest_int("n_estimators", 100, 400, step=50),
+        "max_depth": trial.suggest_int("max_depth", 5, 24),
+        "min_samples_leaf": trial.suggest_int("min_samples_leaf", 10, 2000, log=True),
+        "max_features": trial.suggest_categorical("max_features", ["sqrt", 0.5]),
+        "class_weight": trial.suggest_categorical("class_weight", [None, "balanced"]),
+    }
+
+
+SEARCH_SPACES["random_forest"] = _random_forest
