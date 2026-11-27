@@ -59,7 +59,7 @@ G5_FEATURES = [
 ]
 
 _CHAIN_COLUMNS = ["tail", "origin", "dest", "flight_num", "sched_dep_utc", "sched_arr_utc",
-                  "actual_dep_utc", "dep_delay_min", "actual_arr_utc", "arr_delay_min"]
+                  "actual_dep_utc", "actual_arr_utc"]
 
 
 def _valid_tail(tail: pd.Series) -> pd.Series:
@@ -118,6 +118,10 @@ def build_g5_rotation(
 
     chain = source[_CHAIN_COLUMNS].copy()
     chain["tail"] = _valid_tail(chain["tail"])
+    # Delays come from the timestamps, so a leg's delay exists exactly when its event time does.
+    # The raw schedule has no delay columns, and a delay column is never read.
+    chain["dep_delay_min"] = (chain["actual_dep_utc"] - chain["sched_dep_utc"]).dt.total_seconds() / 60
+    chain["arr_delay_min"] = (chain["actual_arr_utc"] - chain["sched_arr_utc"]).dt.total_seconds() / 60
     chain = (chain.dropna(subset=["tail", "sched_dep_utc"])
              .sort_values(["tail", "sched_dep_utc", "sched_arr_utc", "flight_num"], kind="stable")
              .reset_index(drop=True))
