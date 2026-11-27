@@ -36,12 +36,26 @@ def build_g2_history(targets, flights, T):
     keys = ["carrier", "origin", "dest"]
     history = flights[keys + ["late"]].assign(day=flights.actual_dep_utc.dt.tz_convert("UTC").dt.floor("D"))
     queries = targets[keys].assign(day=T.reindex(targets.index).dt.tz_convert("UTC").dt.floor("D"))
+    history["hour"] = flights.sched_dep_utc.dt.tz_convert("UTC").dt.hour
+    queries["hour"] = targets.sched_dep_utc.dt.tz_convert("UTC").dt.hour
     network = _window_counts(history, queries, [], cfg.history_window_days)
     prior = network.late / network.total.where(network.total > 0)
     groups = {"carrier": ["carrier"], "origin": ["origin"], "route": ["origin", "dest"]}
+    groups["carrier_origin_hour"] = ["carrier", "origin", "hour"]
     result = pd.DataFrame(index=targets.index)
     for name, group in groups.items():
         counts = _window_counts(history, queries, group, cfg.history_window_days)
         rate = (counts.late + cfg.history_prior_m * prior) / (counts.total + cfg.history_prior_m)
         result["g2_rate_" + name] = rate.to_numpy()
     return result
+
+# Rows for the combined AuditRow(column, source, audit_type, justification) table.
+G2_AUDIT_ROWS = [
+    ("g2_rate_" + group, "BTS cleaned departures: " + source, "observed-by-T",
+     "Only actual departures in the 90 completed UTC days before the checkpoint "
+     "supply late labels for the group and its network prior.")
+    for group, source in [
+        ("carrier", "carrier"), ("origin", "origin"), ("route", "origin, dest"),
+        ("carrier_origin_hour", "carrier, origin, scheduled UTC departure hour"),
+    ]
+]

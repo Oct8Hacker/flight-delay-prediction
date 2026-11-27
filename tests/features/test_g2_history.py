@@ -29,6 +29,8 @@ def test_g2_matches_naive():
         groups = {"carrier": past.carrier == target.carrier,
                   "origin": past.origin == target.origin,
                   "route": (past.origin == target.origin) & (past.dest == target.dest)}
+        groups["carrier_origin_hour"] = (groups["carrier"] & groups["origin"] &
+                                         (past.sched_dep_utc.dt.hour == target.sched_dep_utc.hour))
         for key, mask in groups.items():
             labels = past.loc[mask, "late"]
             expected = (labels.sum() + 50 * past.late.mean()) / (len(labels) + 50)
