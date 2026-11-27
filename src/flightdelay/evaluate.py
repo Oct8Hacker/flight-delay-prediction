@@ -22,3 +22,31 @@ def score(y, p, delay_min):
         "brier": brier_score_loss(y, p),
         "dmc_at_10": captured / minutes.sum() if minutes.sum() else np.nan,
     }
+
+def run_cv(name, df, splits, params, seeds, feature_cols, *, checkpoint=None):
+    """Fit a fresh pipeline per positional fold and seed; label each result with its checkpoint."""
+    from time import perf_counter
+
+    import pandas as pd
+
+    from flightdelay.models.registry import build_model
+
+    if checkpoint is None:
+        checkpoint = df.attrs["checkpoint"]
+    if set(feature_cols) & {"flight_id", "sched_dep_utc", "origin", "late", "dep_delay_min"}:
+        raise ValueError("Only predictor columns can be passed to the model")
+    rows = []
+    for fold, (train, valid) in enumerate(splits.folds):
+        training = df.iloc[train]
+        validation = df.iloc[valid]
+        for seed in seeds:
+            estimator = build_model(name, params, seed)
+            start = perf_counter()
+            estimator.fit(training[feature_cols], training["late"])
+            elapsed = perf_counter() - start
+            probabilities = estimator.predict_proba(validation[feature_cols])
+            positive = probabilities[:, estimator.classes_ == 1].sum(axis=1)
+            metrics = score(validation["late"], positive, validation["dep_delay_min"])
+            rows.append(dict(model=name, checkpoint=checkpoint, fold=fold, seed=seed,
+                             **metrics, fit_seconds=elapsed))
+    return pd.DataFrame(rows)
