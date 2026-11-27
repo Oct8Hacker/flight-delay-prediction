@@ -47,9 +47,19 @@ def test_bts_section_covers_every_column_read():
     assert len(read) == 15
 
 
-def test_bts_read_list_matches_reader_when_available():
-    bts = pytest.importorskip("flightdelay.data.bts")  # lands with the BTS download PR
+def test_bts_read_list_matches_reader():
+    from flightdelay.data import bts
+
     assert tuple(bts.BTS_COLUMNS) == BTS_READ_COLUMNS
+
+
+def test_reader_columns_and_audit_rows_must_match():
+    rows = audit.as_rows([("A", "BTS", "known-in-advance", "why"), ("B", "BTS", "known-in-advance", "why")])
+    assert [r.column for r in audit._in_reader_order(rows, ("B", "A"))] == ["B", "A"]
+    with pytest.raises(ValueError, match="no audit row.*C"):
+        audit._in_reader_order(rows, ("A", "B", "C"))
+    with pytest.raises(ValueError, match="not read.*B"):
+        audit._in_reader_order(rows, ("A",))
 
 
 def test_cleaned_section_matches_flights_schema():

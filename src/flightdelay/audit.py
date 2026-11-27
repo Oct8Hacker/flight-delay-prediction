@@ -32,6 +32,7 @@ from pathlib import Path
 import pandas as pd
 
 from flightdelay.config import REPO_ROOT
+from flightdelay.data.bts import BTS_COLUMNS
 
 AUDIT_TYPES = ("known-in-advance", "observed-by-T", "static", "outcome-like")
 KNOWN, OBSERVED, STATIC, OUTCOME = AUDIT_TYPES
@@ -63,9 +64,24 @@ _OTHERS = ("Never a feature for this flight. Other flights' values enter feature
            "through an actual time <= T.")
 _UNDATED = "BTS gives no time for it, so it can never be shown to be known by T."
 
-# The 15 columns read by ``flightdelay.data.bts.read_bts_month`` (BTS_COLUMNS), in reader
-# order. TODO: import BTS_COLUMNS once the BTS download PR is on main.
-BTS_READ: list[AuditRow] = as_rows([
+
+
+def _in_reader_order(rows: list[AuditRow], columns: Iterable[str]) -> list[AuditRow]:
+    """``rows`` in the reader's column order. Every column read needs exactly one row."""
+    by_column = {r.column: r for r in rows}
+    columns = tuple(columns)
+    missing = [c for c in columns if c not in by_column]
+    if missing:
+        raise ValueError(f"BTS columns read with no audit row: {missing}")
+    extra = [c for c in by_column if c not in columns]
+    if extra:
+        raise ValueError(f"audit rows for BTS columns not read by the reader: {extra}")
+    return [by_column[c] for c in columns]
+
+
+# The 15 columns read by ``flightdelay.data.bts.read_bts_month``, in reader order
+# (``BTS_COLUMNS``). Importing fails if the reader and these rows disagree.
+BTS_READ: list[AuditRow] = _in_reader_order(as_rows([
     ("FlightDate", "BTS", KNOWN, "Scheduled local date of departure, published with the schedule."),
     ("Reporting_Airline", "BTS", KNOWN, "Operating carrier, fixed by the schedule."),
     ("Tail_Number", "BTS", KNOWN,
@@ -91,7 +107,7 @@ BTS_READ: list[AuditRow] = as_rows([
      "Diversion flag. " + _UNDATED + " Builders never read it. A diverted leg has arrived by T "
      "only if it reached its scheduled destination (DivArrDelay) at or before T."),
     ("Distance", "BTS", KNOWN, "Distance between the airports in miles, fixed by the route."),
-])
+]), BTS_COLUMNS)
 BTS_READ_COLUMNS = tuple(r.column for r in BTS_READ)
 
 # Diversion fields read only to build the raw schedule (read_bts_month(include_diversion_details=True)).
