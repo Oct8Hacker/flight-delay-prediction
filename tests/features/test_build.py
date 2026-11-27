@@ -214,7 +214,16 @@ def test_outcome_like_feature_is_refused(flights, weather, cfg, monkeypatch):
 # ---------------------------------------------------------------- end-to-end leak test
 
 
-@pytest.mark.parametrize("hours", load_config().checkpoint_hours)
+_cfg = load_config()
+# every checkpoint the project uses: the model checkpoints plus the time-curve analysis
+CHECKPOINTS = sorted(set(_cfg.checkpoint_hours) | set(_cfg.time_curve_hours), reverse=True)
+
+
+def test_checkpoints_cover_config():
+    assert CHECKPOINTS == [12, 6, 3, 1, 0.5]
+
+
+@pytest.mark.parametrize("hours", CHECKPOINTS)
 def test_end_to_end_leak(stubs, flights, weather, cfg, hours):
     """The key leak test: scramble everything after each target's T, in the flights and then
     in the weather, rebuild all groups, and require every feature to stay the same."""
@@ -228,9 +237,9 @@ def test_end_to_end_leak(stubs, flights, weather, cfg, hours):
         return build_group_table(t, T, FeatureInputs(flights, events, _AIRPORTS), cfg)
 
     assert_no_future_dependence(via_flights, targets, flights, T, FLIGHT_OUTCOMES,
-                                sample=15, seed=int(hours), tz=_AIRPORTS)
+                                sample=15, seed=int(hours * 10), tz=_AIRPORTS)
     assert_no_future_dependence(via_weather, targets, weather, T, WEATHER_OUTCOMES,
-                                sample=15, seed=int(hours), tz=_AIRPORTS)
+                                sample=15, seed=int(hours * 10), tz=_AIRPORTS)
 
 
 def test_schedule_is_passed_to_congestion_and_rotation(flights, weather, cfg, monkeypatch):
