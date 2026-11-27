@@ -180,3 +180,28 @@ def test_download_repairs_incomplete_manifest_record(single_month, bts_zip, monk
     record = manifest.read_text(encoding="utf-8")
     assert record.count(EXPECTED_URL) == 1
     assert f"| {sha256(path.read_bytes()).hexdigest()} |" in record
+
+
+def test_bts_preserves_manifest_row_added_during_transfer(single_month, bts_zip, monkeypatch):
+    from flightdelay.data.bts import download_bts
+
+    manifest = single_month.paths["raw"].parent / "MANIFEST.md"
+    airport_row = (
+        "| airports.csv | https://example.test/airports.csv | "
+        f"{'a' * 64} | 2024-01-01T00:00:00+00:00 |"
+    )
+
+    def get(*args, **kwargs):
+        with manifest.open("a", encoding="utf-8") as output:
+            output.write(airport_row + "\n")
+        response = requests.Response()
+        response.status_code = 200
+        response.raw = BytesIO(bts_zip.read_bytes())
+        return response
+
+    monkeypatch.setattr(requests, "get", get)
+    download_bts(single_month)
+
+    text = manifest.read_text(encoding="utf-8")
+    assert airport_row in text
+    assert EXPECTED_URL in text

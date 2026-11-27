@@ -22,7 +22,7 @@ _HEIGHT_FIELDS = [f"skyl{i}" for i in range(1, 5)]
 _DATA_FIELDS = [*_NUMERIC_FIELDS, *_COVERAGE_FIELDS, *_HEIGHT_FIELDS, "p01i", "wxcodes"]
 
 
-def asos_url(station_iata: str, start: date, end: date) -> str:
+def _asos_url(station_iata: str, start: date, end: date) -> str:
     """Return the IEM URL for the UTC interval [start date, end date)."""
     station = station_iata.strip().upper()
     if not re.fullmatch(r"[A-Z0-9]{3}", station):
@@ -47,12 +47,15 @@ def asos_url(station_iata: str, start: date, end: date) -> str:
     return f"{_ASOS_ENDPOINT}?{urlencode(params, doseq=True)}"
 
 
-def download_asos(station_iata: str, start: date, end: date, out_dir: str | Path) -> Path:
+def download_asos(
+    station_iata: str, start: date, end: date, out_dir: str | Path,
+    *, manifest: Path | None = None,
+) -> Path:
     """Cache one station's CSV for an inclusive start and exclusive end date."""
-    url = asos_url(station_iata, start, end)
+    url = _asos_url(station_iata, start, end)
     station = station_iata.strip().upper()
     path = Path(out_dir) / f"asos_{station}_{start:%Y-%m-%d}_{end:%Y-%m-%d}.csv"
-    return download_csv(url, path, {"station", "valid", *_DATA_FIELDS})
+    return download_csv(url, path, {"station", "valid", *_DATA_FIELDS}, manifest=manifest)
 
 
 def clean_asos(raw: pd.DataFrame) -> pd.DataFrame:

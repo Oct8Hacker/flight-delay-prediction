@@ -11,8 +11,7 @@ import pandas as pd
 from flightdelay.config import DEFAULT_CONFIG, Config, load_config
 from flightdelay.data.airports import load_airports
 from flightdelay.data.bts import download_bts
-from flightdelay.data.downloads import record_csv
-from flightdelay.data.weather import asos_url, clean_asos, download_asos
+from flightdelay.data.weather import clean_asos, download_asos
 
 
 def _download_weather(cfg: Config, stations: list[str]) -> None:
@@ -23,8 +22,7 @@ def _download_weather(cfg: Config, stations: list[str]) -> None:
     observations = []
     for station in stations:
         logging.info("Preparing IEM weather for %s", station)
-        path = download_asos(station, start, end, raw / "weather")
-        record_csv(manifest, path, asos_url(station, start, end))
+        path = download_asos(station, start, end, raw / "weather", manifest=manifest)
         weather = clean_asos(pd.read_csv(path))
         observations.append(
             weather.loc[

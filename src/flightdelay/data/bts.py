@@ -10,7 +10,7 @@ import pandas as pd
 import requests
 
 from flightdelay.config import Config
-from flightdelay.data.downloads import manifest_lines, record_download, recorded_checksum
+from flightdelay.data.downloads import record_download, recorded_checksum
 
 
 _BASE_URL = "https://transtats.bts.gov/PREZIP"
@@ -101,8 +101,7 @@ def download_bts(cfg: Config) -> list[Path]:
     for month in months:
         url = bts_url(month.year, month.month)
         path = raw / url.rsplit("/", 1)[-1]
-        lines = manifest_lines(manifest)
-        saved_checksum = recorded_checksum(lines, path, url)
+        saved_checksum = recorded_checksum(manifest, path, url)
         checksum = None
         if path.exists():
             with path.open("rb") as saved:
@@ -123,7 +122,7 @@ def download_bts(cfg: Config) -> list[Path]:
         if checksum is None:
             _LOG.info("Downloading %s", path.name)
             checksum = _download_archive(url, path)
-        record_download(manifest, lines, path, url, checksum)
+        record_download(manifest, path, url, checksum)
         paths.append(path)
 
     return paths
