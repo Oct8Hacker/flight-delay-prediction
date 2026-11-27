@@ -10,18 +10,20 @@ import pytest
 from flightdelay.features.leak import (
     ASOF_PREFIX,
     FLIGHT_OUTCOMES,
+    UNDATED_OUTCOMES,
     WEATHER_OUTCOMES,
     LeakError,
     asof_col,
     assert_asof_before_T,
     assert_no_future_dependence,
     corrupt_after,
+    edge_case_sample,
     find_asof_violations,
     find_future_dependence,
     known_in_advance,
     strip_asof,
 )
-from tests.fixtures.synthetic import make_synthetic_flights, make_synthetic_weather
+from tests.fixtures.synthetic import _AIRPORTS, make_synthetic_flights, make_synthetic_weather
 
 T0 = pd.Timestamp("2024-03-06 12:00", tz="UTC")
 MIN = pd.Timedelta(minutes=1)
@@ -177,8 +179,10 @@ def test_corrupt_after_changes_only_future_outcomes(flights):
     assert bad.dtypes.equals(flights.dtypes)
     dep_future = flights["actual_dep_utc"] > cutoff
     arr_future = flights["actual_arr_utc"] > cutoff
-    # the past (and the instant T itself) is untouched
-    pd.testing.assert_frame_equal(bad[~dep_future & ~arr_future], flights[~dep_future & ~arr_future])
+    # the past (and the instant T itself) is untouched, apart from the undated flags
+    past = ~dep_future & ~arr_future
+    dated = [c for c in flights.columns if c not in UNDATED_OUTCOMES]
+    pd.testing.assert_frame_equal(bad.loc[past, dated], flights.loc[past, dated])
     # every future departure outcome changed, and its timestamp is still in the future
     assert (bad.loc[dep_future, "dep_delay_min"] != flights.loc[dep_future, "dep_delay_min"]).all()
     assert (bad.loc[dep_future, "late"] != flights.loc[dep_future, "late"]).all()
@@ -206,37 +210,149 @@ def test_corrupt_after_event_exactly_at_cutoff_is_kept(flights):
 def test_corruption_passes_honest_builders(flights, hours):
     T = _T(flights, hours)
     for build in (prev_delay_builder, prev_arr_builder):
-        assert_no_future_dependence(build, flights, flights, T, FLIGHT_OUTCOMES, sample=40, seed=hours)
+        assert_no_future_dependence(build, flights, flights, T, FLIGHT_OUTCOMES, sample=40, seed=hours,
+                                    tz=_AIRPORTS)
 
 
 def test_corruption_catches_unmasked_prev_leg(flights):
     T = _T(flights, 6)
     leaky = lambda t, f, T: prev_delay_builder(t, f, T, masked=False)  # noqa: E731
-    problems = find_future_dependence(leaky, flights, flights, T, FLIGHT_OUTCOMES, sample=40, seed=0)
+    problems = find_future_dependence(leaky, flights, flights, T, FLIGHT_OUTCOMES, sample=40, seed=0,
+                                      tz=_AIRPORTS)
     assert problems, "the unmasked previous-leg delay must be caught"
     assert {col for _, col in problems} >= {"gx_prev_dep_delay"}
     with pytest.raises(LeakError, match="gx_prev_dep_delay"):
-        assert_no_future_dependence(leaky, flights, flights, T, FLIGHT_OUTCOMES, sample=40, seed=0)
+        assert_no_future_dependence(leaky, flights, flights, T, FLIGHT_OUTCOMES, sample=40, seed=0,
+                                    tz=_AIRPORTS)
 
 
 def test_corruption_catches_target_own_outcome(flights):
     T = _T(flights, 1)
     with pytest.raises(LeakError, match="gx_own"):
-        assert_no_future_dependence(own_delay_builder, flights, flights, T, FLIGHT_OUTCOMES, sample=5)
+        assert_no_future_dependence(own_delay_builder, flights, flights, T, FLIGHT_OUTCOMES, sample=5,
+                                    tz=_AIRPORTS)
 
 
 def test_corruption_works_for_weather_events(flights):
     weather = make_synthetic_weather(flights)
     T = _T(flights, 1)
-    assert_no_future_dependence(latest_obs_builder, flights, weather, T, WEATHER_OUTCOMES, sample=40)
+    assert_no_future_dependence(latest_obs_builder, flights, weather, T, WEATHER_OUTCOMES, sample=40,
+                                tz=_AIRPORTS)
     peek = lambda t, w, T: latest_obs_builder(t, w, T, direction="forward")  # noqa: E731
     with pytest.raises(LeakError, match="gx_wind"):
-        assert_no_future_dependence(peek, flights, weather, T, WEATHER_OUTCOMES, sample=40)
+        assert_no_future_dependence(peek, flights, weather, T, WEATHER_OUTCOMES, sample=40, tz=_AIRPORTS)
 
 
 def test_corruption_sample_is_deterministic(flights):
     T = _T(flights, 6)
     leaky = lambda t, f, T: prev_delay_builder(t, f, T, masked=False)  # noqa: E731
-    a = find_future_dependence(leaky, flights, flights, T, FLIGHT_OUTCOMES, sample=20, seed=3)
-    b = find_future_dependence(leaky, flights, flights, T, FLIGHT_OUTCOMES, sample=20, seed=3)
+    a = find_future_dependence(leaky, flights, flights, T, FLIGHT_OUTCOMES, sample=20, seed=3,
+                               tz=_AIRPORTS)
+    b = find_future_dependence(leaky, flights, flights, T, FLIGHT_OUTCOMES, sample=20, seed=3,
+                               tz=_AIRPORTS)
     assert a == b
+
+
+# ---------------------------------------------------------------- undated outcomes (diverted, cancelled)
+
+
+def test_undated_outcomes_are_listed():
+    assert set(UNDATED_OUTCOMES) == {"diverted", "cancelled"}
+    dated = {c for cols in FLIGHT_OUTCOMES.values() for c in cols}
+    assert not dated & set(UNDATED_OUTCOMES)
+
+
+def _with_cancellations(flights):
+    """A raw-schedule-like table: the cleaned flights plus a few cancelled rows."""
+    f = flights.copy()
+    f["cancelled"] = False
+    f.loc[f.index % 7 == 3, "cancelled"] = True
+    # a cancelled flight never departs or arrives
+    for c in ["actual_dep_utc", "actual_arr_utc", "dep_delay_min", "arr_delay_min"]:
+        f.loc[f["cancelled"], c] = pd.NA
+    return f
+
+
+def test_undated_flags_are_scrambled_for_every_row(flights):
+    sched = _with_cancellations(flights)
+    bad = corrupt_after(sched, pd.Timestamp("2030-01-01", tz="UTC"), FLIGHT_OUTCOMES, seed=0)
+    assert (bad["cancelled"] != sched["cancelled"]).all()
+    assert (bad["diverted"] != sched["diverted"]).all()
+
+
+def skip_cancelled_prev_builder(targets, schedule, T):
+    """Leaky: picks the previous leg among *non-cancelled* flights. Whether a flight will be
+    cancelled is not known at T, so the choice of leg itself uses the future."""
+    honest_prev = prev_delay_builder(targets, schedule.loc[~schedule["cancelled"]], T)
+    return honest_prev.reindex(targets.index)
+
+
+def prev_diverted_builder(targets, flights, T):
+    """Leaky: exposes the previous leg's diverted flag, which has no timestamp."""
+    f = flights.dropna(subset=["tail"]).sort_values(["tail", "sched_dep_utc"], kind="stable")
+    prev = f.groupby("tail")["diverted"].shift().reindex(targets.index)
+    out = pd.DataFrame({"gx_prev_diverted": prev.astype("float")}, index=targets.index)
+    out[asof_col("gx_prev_diverted")] = known_in_advance(targets.index).where(prev.notna())
+    return out
+
+
+def test_corruption_flags_reading_cancelled_of_other_flights(flights):
+    sched = _with_cancellations(flights)
+    targets = sched.loc[~sched["cancelled"]]
+    T = _T(targets, 1)
+    with pytest.raises(LeakError, match="gx_prev_dep_delay"):
+        assert_no_future_dependence(skip_cancelled_prev_builder, targets, sched, T, sample=40,
+                                    tz=_AIRPORTS)
+    # the honest builder, which keeps cancelled legs in the schedule, passes on the same data
+    assert_no_future_dependence(prev_delay_builder, targets, sched, T, sample=40, tz=_AIRPORTS)
+
+
+def test_corruption_flags_reading_diverted(flights):
+    T = _T(flights, 1)
+    with pytest.raises(LeakError, match="gx_prev_diverted"):
+        assert_no_future_dependence(prev_diverted_builder, flights, flights, T, sample=40, tz=_AIRPORTS)
+
+
+# ---------------------------------------------------------------- stratified edge cases
+
+
+def test_edge_case_sample_covers_every_stratum(flights):
+    edges = edge_case_sample(flights, tz=_AIRPORTS, per_stratum=3, seed=0)
+    assert set(edges) == {"nan_tail", "first_leg_of_day", "after_midnight_local", "dst_day"}
+    assert all(len(idx) == 3 for idx in edges.values())
+    assert flights.loc[edges["nan_tail"], "tail"].isna().all()
+    for i in edges["after_midnight_local"]:
+        assert flights.at[i, "sched_dep_utc"].tz_convert(_AIRPORTS[flights.at[i, "origin"]]).hour < 4
+    for i in edges["dst_day"]:
+        local = flights.at[i, "sched_dep_utc"].tz_convert(_AIRPORTS[flights.at[i, "origin"]])
+        assert str(local.date()) == "2024-03-10"
+        assert flights.at[i, "origin"] != "PHX"  # Phoenix has no DST
+    for i in edges["first_leg_of_day"]:
+        row = flights.loc[i]
+        local_day = lambda s, o: s.tz_convert(_AIRPORTS[o]).date()  # noqa: E731
+        same = flights[(flights["tail"] == row["tail"])]
+        same = same[[local_day(s, o) == local_day(row.sched_dep_utc, row.origin)
+                     for s, o in zip(same.sched_dep_utc, same.origin)]]
+        assert row["sched_dep_utc"] == same["sched_dep_utc"].min()
+
+
+def test_edge_case_sample_warns_without_tz(flights):
+    with pytest.warns(UserWarning, match="after_midnight_local"):
+        edges = edge_case_sample(flights, tz=None)
+    assert set(edges) == {"nan_tail"}
+
+
+def own_delay_if_no_tail_builder(targets, flights, T):
+    """Leaks only on NaN-tail rows, which a small random sample can easily miss."""
+    leak = targets["dep_delay_min"].where(targets["tail"].isna())
+    out = pd.DataFrame({"gx_rare": leak}, index=targets.index)
+    out[asof_col("gx_rare")] = known_in_advance(targets.index).where(leak.notna())
+    return out
+
+
+def test_edge_cases_are_always_checked(flights):
+    T = _T(flights, 1)
+    # no random targets at all: only the edge-case strata are checked, and they catch the leak
+    problems = find_future_dependence(own_delay_if_no_tail_builder, flights, flights, T,
+                                      sample=0, tz=_AIRPORTS)
+    assert problems and {c for _, c in problems} == {"gx_rare"}
