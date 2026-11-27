@@ -391,6 +391,20 @@ def test_corrupt_after_varies_cleaned_rows_that_depart_after_the_cutoff(flights)
     assert bad["flight_id"].is_unique and bad.index.is_unique
 
 
+@pytest.mark.parametrize("seed", range(5))
+def test_synthetic_rows_stay_scheduled_after_the_cutoff(flights, seed):
+    # every unknown row is scheduled one minute after the cutoff, so any jitter towards the
+    # past would put a synthetic copy before T
+    cutoff = pd.Timestamp("2024-03-08 12:00", tz="UTC")
+    tight = flights.iloc[:60].copy()
+    tight["sched_dep_utc"] = cutoff + MIN
+    tight["actual_dep_utc"] = cutoff + 5 * MIN
+    bad = corrupt_after(tight, cutoff, FLIGHT_OUTCOMES, seed=seed)
+    added = bad.loc[~bad.index.isin(tight.index)]
+    assert len(added)
+    assert (added["sched_dep_utc"] > cutoff).all() and (added["actual_dep_utc"] > cutoff).all()
+
+
 def test_corrupt_after_never_varies_rows_known_in_advance(flights):
     schedule = _with_cancellations(flights)
     bad = corrupt_after(schedule, pd.Timestamp("2024-03-08 12:00", tz="UTC"), FLIGHT_OUTCOMES, seed=0,
