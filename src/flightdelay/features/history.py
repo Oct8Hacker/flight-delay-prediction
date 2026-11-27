@@ -23,3 +23,25 @@ def _window_counts(history, queries, keys, days):
 
     totals = distinct.join(before(0) - before(days))
     return queries.merge(totals, on=[*keys, "day"], how="left", validate="many_to_one")[columns]
+
+def build_g2_history(targets, flights, T):
+    """Smooth each group's rate towards the observable network rate in the same window.
+
+    A previously unseen group inherits the network rate. An empty network window
+    yields NaN because no historical estimate is available.
+    """
+    from flightdelay.config import load_config
+
+    cfg = load_config()
+    keys = ["carrier", "origin", "dest"]
+    history = flights[keys + ["late"]].assign(day=flights.actual_dep_utc.dt.tz_convert("UTC").dt.floor("D"))
+    queries = targets[keys].assign(day=T.reindex(targets.index).dt.tz_convert("UTC").dt.floor("D"))
+    network = _window_counts(history, queries, [], cfg.history_window_days)
+    prior = network.late / network.total.where(network.total > 0)
+    groups = {"carrier": ["carrier"], "origin": ["origin"], "route": ["origin", "dest"]}
+    result = pd.DataFrame(index=targets.index)
+    for name, group in groups.items():
+        counts = _window_counts(history, queries, group, cfg.history_window_days)
+        rate = (counts.late + cfg.history_prior_m * prior) / (counts.total + cfg.history_prior_m)
+        result["g2_rate_" + name] = rate.to_numpy()
+    return result
