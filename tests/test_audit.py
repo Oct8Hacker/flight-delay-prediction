@@ -56,6 +56,30 @@ def test_cleaned_section_matches_flights_schema():
     assert _section("Cleaned flights")["column"].tolist() == list(FLIGHTS_SCHEMA)
 
 
+def test_diversion_section_matches_reader_fields():
+    from flightdelay.data import bts
+
+    assert _section("BTS raw (diversion, schedule only)")["column"].tolist() == list(bts._DIVERSION_DTYPES)
+
+
+def test_schedule_section_matches_raw_schedule_columns():
+    from flightdelay.clean import clean_bts_with_schedule
+    from flightdelay.config import load_config
+
+    raw = pd.DataFrame([{
+        "FlightDate": "2024-01-15", "Reporting_Airline": "G4", "Tail_Number": "323NV",
+        "Flight_Number_Reporting_Airline": "42", "Origin": "LAS", "Dest": "PHX",
+        "CRSDepTime": "1010", "DepTime": None, "DepDelay": None, "CRSArrTime": "1120",
+        "ArrDelay": None, "CRSElapsedTime": 70.0, "Cancelled": 1.0, "Diverted": 0.0, "Distance": 255.0,
+    }])
+    airports = pd.DataFrame({"iata": ["LAS", "PHX"], "tz": ["America/Los_Angeles", "America/Phoenix"]})
+    _, schedule, _ = clean_bts_with_schedule(raw, airports, load_config())
+    section = _section("Raw schedule").set_index("column")
+    assert section.index.tolist() == schedule.columns.tolist()
+    for col in ["actual_dep_utc", "actual_arr_utc", "cancelled", "diverted"]:
+        assert section.at[col, "audit_type"] == "outcome-like", col
+
+
 def test_weather_section_matches_weather_schema():
     assert _section("Weather (clean_asos)")["column"].tolist() == list(WEATHER_SCHEMA)
 
