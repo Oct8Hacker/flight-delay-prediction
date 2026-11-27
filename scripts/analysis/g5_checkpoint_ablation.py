@@ -10,9 +10,12 @@ the checkpoint, the less of the aircraft's day has happened by T, so G5 has less
 curve shows how quickly that value builds as departure approaches.
 
 Protocol:
-- Split by time on ``sched_dep_utc``: the last ``val_frac`` of the flights validate, everything
-  scheduled more than ``fold_gap_days`` before them trains. Nothing is fitted on validation
-  rows (no early stopping, no encoders, no thresholds).
+- **Development data only.** Before the split, only flights with ``sched_dep_utc <=
+  cfg.dev_end`` are kept, so the test period (May–June 2024) is never trained, validated or
+  looked at. This is an analysis for the report, not a test-set result.
+- Split those by time on ``sched_dep_utc``: the last ``val_frac`` (20%) of the development
+  flights validate, and everything scheduled more than ``fold_gap_days`` before them trains.
+  Nothing is fitted on validation rows (no early stopping, no encoders, no thresholds).
 - Seeds change only the model's randomness (row and column subsampling). The split is fixed,
   so the std is model variance, not data variance.
 - The gain is paired: with-G5 minus without-G5 for the same seed, then mean ± sample std
@@ -53,6 +56,14 @@ NAME = "g5_checkpoint_ablation"
 def checkpoints(cfg: Config) -> list[float]:
     """Every checkpoint the project uses, longest first (12, 6, 3, 1, 0.5)."""
     return sorted(set(cfg.checkpoint_hours) | set(cfg.time_curve_hours), reverse=True)
+
+
+def development_rows(df: pd.DataFrame, dev_end: pd.Timestamp) -> pd.DataFrame:
+    """The rows scheduled on or before ``dev_end``; the test period is dropped."""
+    dev = df.loc[df["sched_dep_utc"] <= dev_end]
+    if dev.empty:
+        raise ValueError(f"no development rows (sched_dep_utc <= {dev_end})")
+    return dev
 
 
 def time_split(df: pd.DataFrame, val_frac: float = 0.2, gap_days: float = 1
@@ -104,11 +115,12 @@ def fit_and_score(X_train: pd.DataFrame, y_train: pd.Series, X_val: pd.DataFrame
             "pr_auc": float(average_precision_score(y_val, p))}
 
 
-def ablate_checkpoint(df: pd.DataFrame, checkpoint_h: float, seeds: Sequence[int],
-                      gap_days: float = 1, val_frac: float = 0.2,
+def ablate_checkpoint(df: pd.DataFrame, checkpoint_h: float, seeds: Sequence[int], *,
+                      dev_end: pd.Timestamp, gap_days: float = 1, val_frac: float = 0.2,
                       fit: FitAndScore = fit_and_score) -> pd.DataFrame:
-    """One row per (seed, with/without G5) for one checkpoint's feature table."""
-    train, val = time_split(df, val_frac=val_frac, gap_days=gap_days)
+    """One row per (seed, with/without G5) for one checkpoint's feature table, trained and
+    validated on development rows only (``sched_dep_utc <= dev_end``)."""
+    train, val = time_split(development_rows(df, dev_end), val_frac=val_frac, gap_days=gap_days)
     with_g5, without_g5 = feature_sets(df)
     rows = []
     for seed in seeds:
@@ -205,8 +217,8 @@ def run(flights: pd.DataFrame, weather: pd.DataFrame, cfg: Config, *, tz: Mappin
         df = build_features(flights, weather, cfg, h, tz=tz, schedule=schedule,
                             target_airports=target_airports)
         logging.info("T-%gh: %d target flights x %d columns", h, len(df), df.shape[1])
-        parts.append(ablate_checkpoint(df, h, seeds, gap_days=cfg.fold_gap_days,
-                                       val_frac=val_frac, fit=fit))
+        parts.append(ablate_checkpoint(df, h, seeds, dev_end=cfg.dev_end,
+                                       gap_days=cfg.fold_gap_days, val_frac=val_frac, fit=fit))
     runs = pd.concat(parts, ignore_index=True)
     return summarize(runs), runs
 
@@ -225,7 +237,9 @@ def _real_inputs(cfg: Config):
     flights = pd.read_parquet(interim / "flights.parquet")
     weather = pd.read_parquet(interim / "weather.parquet")
     sched = interim / "schedule.parquet"
-    schedule = pd.read_parquet(sched) if sched.is_file() else None
+    if not sched.is_file():
+        raise FileNotFoundError(f"{sched} is missing: run `python scripts/build_dataset.py --stage clean` first")
+    schedule = pd.read_parquet(sched)
     airports = load_airports(cfg)
     return flights, weather, dict(zip(airports["iata"], airports["tz"])), schedule, None
 

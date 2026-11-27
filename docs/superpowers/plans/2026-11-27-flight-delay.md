@@ -122,7 +122,7 @@ docs/brief/  docs/superpowers/{specs,plans}/  data/ (git-ignored) data/MANIFEST.
 - Diverted previous leg = departed, not arrived. Cancelled previous leg (raw schedule) = not departed by T. The `diverted`/`cancelled` flags are never read. NaN or invalid tails (not "N" + digit) → all NaN and `g5_has_prev_leg = 0`. **Known gap until the raw schedule exists:** the cleaned-table fallback skips a cancelled previous leg (documented by a test).
 - [ ] Tests: hidden-until-departed, overdue lower bound, arrival at T vs T+1 min, known late inbound, diverted prev, cancelled prev (schedule) vs fallback gap, NaN/invalid tail, 18 h gap boundary, prev from another station overnight, tied sched_dep, prev2 never from another tail, 2400 leg counted on its local day, Allegiant tails, `test_g5_matches_naive` at 6 h/1 h/0.5 h, plus the as-of and corruption leak checks (including with a schedule that has cancelled legs).
 - [ ] Implement, pass, commit.
-- [ ] TODO: G5 checkpoint ablation: how much rotation information adds vs lead time (`scripts/analysis/g5_checkpoint_ablation.py`). Not a measure of the tail-swap effect.
+- [ ] TODO: G5 checkpoint ablation: how much rotation information adds vs lead time (`scripts/analysis/g5_checkpoint_ablation.py`), on development data only (`sched_dep_utc <= dev_end`, last 20% as validation after a `fold_gap_days` gap). Not a measure of the tail-swap effect.
 
 ### Task 10: Build dataset + column audit
 **Files:** `features/build.py`, `src/flightdelay/audit.py`, `scripts/build_dataset.py` (stage `features`), `tests/test_build_and_audit.py`

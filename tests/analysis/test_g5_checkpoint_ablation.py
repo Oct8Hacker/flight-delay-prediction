@@ -22,11 +22,11 @@ def cfg():
     return load_config()
 
 
-def _table(n=400, seed=0):
+def _table(n=400, seed=0, start="2024-03-01", days=20):
     """A small feature table shaped like build_features output."""
     rng = np.random.default_rng(seed)
-    t0 = pd.Timestamp("2024-03-01", tz="UTC")
-    sched = t0 + pd.to_timedelta(np.sort(rng.uniform(0, 20 * 24, n)), unit="h")
+    t0 = pd.Timestamp(start, tz="UTC")
+    sched = t0 + pd.to_timedelta(np.sort(rng.uniform(0, days * 24, n)), unit="h")
     g5 = rng.normal(size=n)
     df = pd.DataFrame({
         "flight_id": np.arange(n), "sched_dep_utc": sched, "origin": "ATL",
@@ -123,7 +123,8 @@ def test_ablate_checkpoint_calls_fit_with_and_without_g5_per_seed():
         calls.append((tuple(X_tr.columns), tuple(X_va.columns), seed, X_tr.index, X_va.index))
         return {"roc_auc": 0.6 + 0.1 * any(c.startswith("g5_") for c in X_tr), "pr_auc": 0.3}
 
-    runs = abl.ablate_checkpoint(df, 6, seeds=[0, 1, 2], gap_days=1, fit=fake_fit)
+    runs = abl.ablate_checkpoint(df, 6, seeds=[0, 1, 2], dev_end=load_config().dev_end, gap_days=1,
+                                 fit=fake_fit)
     assert len(calls) == 6
     assert sorted(c[2] for c in calls) == [0, 0, 1, 1, 2, 2]
     for tr_cols, va_cols, *_ in calls:
@@ -137,6 +138,39 @@ def test_ablate_checkpoint_calls_fit_with_and_without_g5_per_seed():
     assert len(runs) == 6 and set(runs["g5"]) == {True, False}
     assert set(runs["checkpoint_h"]) == {6}
     assert runs.loc[runs["g5"], "roc_auc"].eq(0.7).all()
+
+
+# ---------------------------------------------------------------- development data only
+
+
+def test_ablation_never_trains_or_validates_after_dev_end(cfg):
+    # 40 days around dev_end (2024-04-30 23:59:59Z): about a third of the rows are test-period
+    df = _table(n=900, start="2024-04-04", days=40)
+    test_rows = df["sched_dep_utc"] > cfg.dev_end
+    assert test_rows.any() and (~test_rows).any()
+    seen = []
+
+    def spy(X_tr, y_tr, X_va, y_va, seed):
+        seen.append((X_tr.index, X_va.index))
+        return {"roc_auc": 0.5, "pr_auc": 0.5}
+
+    runs = abl.ablate_checkpoint(df, 6, seeds=[0, 1], dev_end=cfg.dev_end,
+                                 gap_days=cfg.fold_gap_days, val_frac=0.2, fit=spy)
+    dev = df.loc[~test_rows].sort_values("sched_dep_utc")
+    for tr_idx, va_idx in seen:
+        used = df.loc[tr_idx.union(va_idx), "sched_dep_utc"]
+        assert used.max() <= cfg.dev_end, "a training or validation row is after dev_end"
+        # validation = the last 20% of the development rows, training ends a gap before it
+        assert va_idx.sort_values().equals(dev.index[int(len(dev) * 0.8):].sort_values())
+        gap = df.loc[va_idx, "sched_dep_utc"].min() - df.loc[tr_idx, "sched_dep_utc"].max()
+        assert gap > pd.Timedelta(days=cfg.fold_gap_days)
+    assert runs["n_train"].iloc[0] + runs["n_val"].iloc[0] <= len(dev)
+
+
+def test_ablation_refuses_a_table_with_no_development_rows(cfg):
+    df = _table(start="2024-05-02", days=10)
+    with pytest.raises(ValueError, match="development"):
+        abl.ablate_checkpoint(df, 6, seeds=[0], dev_end=cfg.dev_end, fit=lambda *a: {})
 
 
 # ---------------------------------------------------------------- summary
@@ -188,10 +222,14 @@ def test_format_table_shows_mean_plus_minus_std():
 
 def test_run_on_synthetic_data_writes_csv_and_plot(cfg, tmp_path, monkeypatch):
     install_stubs(monkeypatch)
-    flights = make_synthetic_flights(n_days=14)
+    # 2024-04-20 to 2024-05-09: the last nine days are test period and must be left out
+    flights = make_synthetic_flights(n_days=20, start="2024-04-20")
     weather = make_synthetic_weather(flights)
     summary, runs = abl.run(flights, weather, cfg, tz=_AIRPORTS, target_airports=TARGET_AIRPORTS,
                             seeds=[0, 1, 2])
+    dev_targets = flights["origin"].isin(TARGET_AIRPORTS) & (flights["sched_dep_utc"] <= cfg.dev_end)
+    assert (runs["n_train"] + runs["n_val"] <= dev_targets.sum()).all()
+    assert runs["n_val"].eq(int(dev_targets.sum()) - int(dev_targets.sum() * 0.8)).all()
     assert summary["checkpoint_h"].tolist() == [12, 6, 3, 1, 0.5]
     assert len(runs) == 5 * 3 * 2
     for m in ["roc_auc", "pr_auc"]:
