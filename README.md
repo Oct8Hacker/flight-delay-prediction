@@ -35,6 +35,62 @@ develop against the shared synthetic data in `tests/fixtures/synthetic.py`.
 | Om | G2 History | DT / RF / PCA, metrics, CV, tuning | Taneesh |
 | Taneesh | G3 Congestion | boosting models, extra analyses | Om |
 
+## Making your feature builder pass the build
+
+The dataset build (`flightdelay.features.build`) refuses any group that breaks the rules below. The leak checks and the audit land with the leak-check and column-audit PRs (#7, #8).
+
+**The rules**
+- **Signature and prefix.** Use the plan's signature, e.g. `build_g3_congestion(targets, flights, T, window_h=3)`. Return a DataFrame aligned to `targets.index`. Every column starts with your group's prefix (`g3_…`), because the models select features by `^g[1-5]_`.
+- **One `asof__` column per feature.** Next to `g3_x`, return `asof__g3_x` (tz-aware UTC): the latest event time the value depends on, e.g. the actual departure you read. It must be ≤ T.
+  - Use NaT only where the value is NaN.
+  - If a value relies on something *not* having happened by T ("not departed yet"), stamp it with T.
+- **Schedule-only features** (timetable, calendar, route) are stamped with `known_in_advance(targets.index)`.
+- **Other flights count only if they *actually* happened by T** (`actual_dep_utc <= T`), not if they were *scheduled* by T. Never read `diverted` or `cancelled`: BTS gives them no timestamp.
+- **Audit rows.** Define `GX_AUDIT_ROWS` in your module: `(column, source, audit_type, justification)` tuples, with `audit_type` one of `known-in-advance`, `observed-by-T`, `static` or `outcome-like`. Then run `python -m flightdelay.audit` and commit `reports/tables/column_audit.*`.
+
+**Example** (simple and slow on purpose):
+```python
+import pandas as pd
+from flightdelay.features.leak import asof_col, known_in_advance
+
+def build_g3_congestion(targets, flights, T, window_h=3):
+    """Simple and slow on purpose: vectorise (e.g. np.searchsorted) for the real data."""
+    out = pd.DataFrame(index=targets.index)
+    w = pd.Timedelta(hours=window_h)
+    deps, sched = [], []
+    for i, origin in targets["origin"].items():
+        here = flights[flights["origin"] == origin]
+        # observed-by-T: only departures that ACTUALLY happened by T
+        deps.append(here["actual_dep_utc"].between(T[i] - w, T[i], inclusive="right").sum())
+        # known-in-advance: the timetable for the next hour is published long before T
+        sched.append(here["sched_dep_utc"].between(T[i], T[i] + pd.Timedelta(hours=1)).sum())
+    out["g3_deps_last3h"], out[asof_col("g3_deps_last3h")] = deps, T  # a count "as of T"
+    out["g3_sched_next1h"] = sched
+    out[asof_col("g3_sched_next1h")] = known_in_advance(targets.index)
+    return out
+
+G3_AUDIT_ROWS = [
+    ("g3_deps_last3h", "BTS actual departures", "observed-by-T", "Departures with actual time in (T-3h, T]."),
+    ("g3_sched_next1h", "BTS schedule", "known-in-advance", "Scheduled departures in (T, T+1h]."),
+]
+```
+
+**Run the leak checks locally.** Put them in your tests and run them at every checkpoint in the config (12, 6, 3, 1 and 0.5 h). The corruption check rebuilds once per checked target, so use a small set of targets:
+```python
+import pandas as pd
+from flightdelay.features.leak import FLIGHT_OUTCOMES, assert_asof_before_T, assert_no_future_dependence
+from tests.fixtures.synthetic import _AIRPORTS, make_synthetic_flights
+
+flights = make_synthetic_flights()
+targets = flights.sample(100, random_state=0)
+for h in (12, 6, 3, 1, 0.5):
+    T = targets["sched_dep_utc"] - pd.Timedelta(hours=h)
+    assert_asof_before_T(build_g3_congestion(targets, flights, T), T)              # stamps <= T
+    assert_no_future_dependence(build_g3_congestion, targets, flights, T,          # future scrambled,
+                                FLIGHT_OUTCOMES, sample=20, tz=_AIRPORTS)          # features unchanged
+```
+For weather, pass the weather table as the events and use `WEATHER_OUTCOMES`. If your builder takes extra arguments, wrap it with `functools.partial`. The example above passes both checks in about 15 s.
+
 ## Reproduce (filled in as tasks land)
 
 ```bash
