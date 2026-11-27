@@ -1,0 +1,40 @@
+# Single source of truth for every protocol constant (see docs/superpowers/specs).
+# All dates are interpreted as UTC.
+
+late_threshold_min: 15          # LATE = 1 iff departure delay >= 15 min (brief §2)
+
+window_start: "2023-01-01"
+window_end: "2024-06-30 23:59:59"
+dev_end: "2024-04-30 23:59:59"  # last moment of development data
+# 2024-05-01 is the gap day (brief §4.2: at least one day between dev and test)
+test_start: "2024-05-02"
+test_end: "2024-06-30 23:59:59"
+
+# rolling-origin validation: each fold validates on one month, trains on everything before it (minus a 1-day gap)
+val_months: ["2024-01", "2024-02", "2024-03", "2024-04"]
+fold_gap_days: 1
+seeds: [0, 1, 2]
+
+checkpoint_hours: [6, 1]                 # T = scheduled departure - h hours
+time_curve_hours: [12, 6, 3, 1, 0.5]     # extra analysis only
+
+n_top_airports: 30
+
+# tuning / compute
+n_trials: 25
+tune_sample_frac: 0.15
+sample_only_models: ["adaboost", "sklearn_gb"]
+sample_only_rows: 1000000
+
+# feature windows
+congestion_window_h: 3
+weather_max_age_h: 3
+history_window_days: 90
+history_prior_m: 50
+rotation_max_gap_h: 18
+
+paths:
+  raw: data/raw
+  interim: data/interim
+  processed: data/processed
+  reports: reports

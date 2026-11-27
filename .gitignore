@@ -1,0 +1,13 @@
+data/raw/
+data/interim/
+data/processed/
+.venv/
+*.parquet
+catboost_info/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+.superpowers/
+reports/tuning/*.db

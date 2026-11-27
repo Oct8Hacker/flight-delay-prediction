@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flightdelay"
+version = "0.1.0"
+description = "Leak-safe flight departure delay prediction at a checkpoint before departure (BTS + IEM weather)."
+requires-python = ">=3.11"
+dependencies = [
+    "pandas>=3.0",
+    "pyarrow>=14",
+    "numpy>=1.26",
+    "scikit-learn>=1.4",
+    "xgboost>=2.0",
+    "lightgbm>=4.1",
+    "catboost>=1.2",
+    "optuna>=3.5",
+    "shap>=0.44",
+    "matplotlib>=3.8",
+    "timezonefinder>=6.2",
+    "requests>=2.31",
+    "pyyaml>=6.0",
+    "holidays>=0.40",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "jupyter", "nbconvert"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
