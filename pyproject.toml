@@ -16,6 +16,7 @@ dependencies = [
     "lightgbm>=4.1",
     "catboost>=1.2",
     "optuna>=3.5",
+    "filelock>=3.12",
     "shap>=0.44",
     "matplotlib>=3.8",
     "timezonefinder>=6.2",

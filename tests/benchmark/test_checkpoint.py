@@ -58,3 +58,17 @@ def test_tune_persists_selected_settings_and_validation_trials(project):
     study, = optuna.get_all_study_summaries(storage=tune.storage_url(db))
     assert study.n_trials == 2
     assert study.best_trial.params == settings
+def test_benchmark_preserves_both_checkpoints_on_retry(project):
+    from scripts import run_cv, tune
+
+    for horizon in ("1", "6"):
+        args = ["--checkpoint", horizon, "--model", "majority"]
+        tune.main(args)
+        run_cv.main(args)
+    run_cv.main(args)
+    rows = pd.read_csv(project / "reports/tables/cv_raw.csv")
+    assert len(rows) == 2 * 4 * 3
+    assert not rows.duplicated(["checkpoint", "model", "fold", "seed"]).any()
+    assert set(rows.checkpoint) == {1, 6}
+    assert np.allclose(rows.dmc_at_10, np.ceil(0.1 * np.array([124,116,124,120]))[rows.fold]
+                       / np.array([124,116,124,120])[rows.fold])

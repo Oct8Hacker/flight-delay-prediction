@@ -11,3 +11,4 @@ __pycache__/
 .ipynb_checkpoints/
 .superpowers/
 reports/tuning/*.db
+reports/tables/cv_raw.csv.lock
