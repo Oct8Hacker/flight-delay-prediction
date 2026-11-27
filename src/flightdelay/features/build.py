@@ -36,8 +36,10 @@ CAT_COLS = ["g1_carrier", "g1_origin", "g1_dest"]
 
 @dataclass(frozen=True)
 class FeatureInputs:
-    """Everything a builder may read. ``schedule`` is the raw schedule with cancelled flights
-    (None until the cleaning stage writes it). ``tz`` maps origin IATA -> IANA zone."""
+    """Everything a builder may read. ``schedule`` is the raw schedule from the cleaning stage,
+    cancelled and diverted legs included. The features stage always passes it and fails
+    without it. ``None`` makes G3 and G5 use ``flights`` (tests only). ``tz`` maps origin IATA
+    -> IANA zone."""
 
     flights: pd.DataFrame
     weather: pd.DataFrame
@@ -62,7 +64,7 @@ GROUPS: tuple[GroupSpec, ...] = (
               lambda f, t, T, i, c: f(t)),
     GroupSpec("G2", "flightdelay.features.history", "build_g2_history", "Om",
               lambda f, t, T, i, c: f(t, i.flights, T)),
-    # congestion counts come from the raw schedule (cancelled flights included) when it exists
+    # congestion counts come from the raw schedule (cancelled flights included)
     GroupSpec("G3", "flightdelay.features.congestion", "build_g3_congestion", "Taneesh",
               lambda f, t, T, i, c: f(t, i.flights if i.schedule is None else i.schedule, T,
                                       window_h=c.congestion_window_h)),

@@ -80,11 +80,13 @@ def _build_features(cfg: Config, hours: list[float], airports_file: Path) -> Non
     flights = pd.read_parquet(interim / "flights.parquet")
     weather = pd.read_parquet(interim / "weather.parquet")
     schedule_path = interim / "schedule.parquet"
-    schedule = pd.read_parquet(schedule_path) if schedule_path.is_file() else None
-    if schedule is None:
-        # TODO: remove once the cleaning stage writes the raw schedule (cancelled flights kept)
-        logging.warning("No %s: congestion and rotation use the cleaned table, so cancelled "
-                        "flights are missing from them", schedule_path.name)
+    if not schedule_path.is_file():
+        # Congestion and rotation need every scheduled leg, cancelled ones included. The
+        # cleaned table drops cancellations, and choosing legs without them uses the outcome.
+        raise FileNotFoundError(
+            f"{schedule_path} is missing: run `python scripts/build_dataset.py --stage clean` first"
+        )
+    schedule = pd.read_parquet(schedule_path)
     airports = load_airports(cfg)
     tz = dict(zip(airports["iata"], airports["tz"]))
     targets = read_target_airports(airports_file or target_airports_file(cfg))

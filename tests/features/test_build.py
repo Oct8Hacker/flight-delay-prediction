@@ -245,18 +245,65 @@ def test_end_to_end_leak(stubs, flights, weather, cfg, hours):
                                 sample=15, seed=int(hours * 10), tz=_AIRPORTS)
 
 
-def test_schedule_is_passed_to_congestion_and_rotation(flights, weather, cfg, monkeypatch):
+# ---------------------------------------------------------------- raw schedule from raw BTS rows
+#
+# Raw rows go through the cleaner's clean_bts_with_schedule, so the build sees the schedule
+# exactly as the clean stage writes it. On 2024-01-15 aircraft 323NV flies DEN->ORD 11:00Z, then
+# ORD->ATL at 16:00Z, which pushes back at 16:05Z and is cancelled, then the target ATL->ORD at
+# 20:00Z. N100AA's ORD->ATL at 20:00Z is a target at ORD. At T-1h, T = 19:00Z.
+
+def _raw_leg(tail, flight_num, origin, dest, crs_dep, elapsed, **kw):
+    return {
+        "FlightDate": "2024-01-15", "Reporting_Airline": "G4", "Tail_Number": tail,
+        "Flight_Number_Reporting_Airline": str(flight_num), "Origin": origin, "Dest": dest,
+        "CRSDepTime": crs_dep, "DepTime": None, "DepDelay": 0.0, "CRSArrTime": None,
+        "ArrDelay": 0.0, "CRSElapsedTime": float(elapsed), "Cancelled": 0.0, "Diverted": 0.0,
+        "Distance": 600.0, "DivReachedDest": None, "DivArrDelay": None,
+    } | kw
+
+
+@pytest.fixture(scope="module")
+def raw_case(cfg):
+    from flightdelay.clean import clean_bts_with_schedule
+
+    raw = pd.DataFrame([
+        _raw_leg("323NV", 100, "DEN", "ORD", "0400", 150),
+        _raw_leg("323NV", 101, "ORD", "ATL", "1000", 120, Cancelled=1.0, DepDelay=5.0, ArrDelay=None),
+        _raw_leg("323NV", 102, "ATL", "ORD", "1500", 150),
+        _raw_leg("100AA", 200, "ORD", "ATL", "1400", 120, Tail_Number="N100AA"),
+    ])
+    raw["DivReachedDest"] = raw["DivReachedDest"].astype("Int8")
+    airports = pd.DataFrame({"iata": list(_AIRPORTS), "tz": list(_AIRPORTS.values())})
+    flights, schedule, _ = clean_bts_with_schedule(raw, airports, cfg)
+    return flights, schedule, make_synthetic_weather(flights)
+
+
+def _by_flight_num(df, flights, num):
+    fid = flights.loc[flights["flight_num"].eq(num), "flight_id"].item()
+    return df.set_index("flight_id").loc[fid]
+
+
+def test_raw_schedule_reaches_congestion_and_rotation(raw_case, cfg, monkeypatch):
+    flights, schedule, weather = raw_case
     seen = {}
 
     def spy(targets, events, T, window_h=3):
-        seen["g3_has_cancelled_col"] = "cancelled" in events
+        seen["events"] = events
         return build_g3_congestion(targets, events, T, window_h)
 
     install_stubs(monkeypatch, G3=(spy, G3_AUDIT_ROWS))
-    schedule = flights.assign(cancelled=False)
     df = _build(flights, weather, cfg, schedule=schedule)
-    assert seen["g3_has_cancelled_col"]
-    assert len(df) > 0
+
+    assert seen["events"]["cancelled"].tolist() == [False, True, False, False]
+    assert 101 not in flights["flight_num"].tolist()  # the cancelled leg is no target
+    # congestion sees the pushback at ORD (16:05Z, inside 16:00-19:00Z)
+    assert _by_flight_num(df, flights, 200)["g3_deps_last3h"] == 1
+    # rotation: the previous leg is the cancelled ORD->ATL, which had departed by T
+    r = _by_flight_num(df, flights, 102)
+    assert r["g5_sched_turn_min"] == 120
+    assert r["g5_prev_departed_by_T"] == 1
+    assert r["g5_prev_dep_delay"] == 5
+    assert r["g5_prev_arrived_by_T"] == 0
 
 
 # ---------------------------------------------------------------- saving
@@ -281,27 +328,48 @@ def test_write_features_round_trip(stubs, flights, weather, cfg, tmp_path):
     assert not np.isinf(back.select_dtypes("number").to_numpy(dtype="float64")).any()
 
 
-def test_features_stage_writes_tables_and_audit(stubs, flights, weather, cfg, tmp_path, monkeypatch):
+def _run_features_stage(raw_case, cfg, tmp_path, monkeypatch, *, write_schedule=True):
     import sys
 
     from scripts import build_dataset
 
+    flights, schedule, weather = raw_case
     interim, processed, reports = tmp_path / "interim", tmp_path / "processed", tmp_path / "reports"
     interim.mkdir()
     flights.to_parquet(interim / "flights.parquet", index=False)
     weather.to_parquet(interim / "weather.parquet", index=False)
-    airports_file = tmp_path / "airports_top30.txt"
+    if write_schedule:
+        schedule.to_parquet(interim / "schedule.parquet", index=False)
+    airports_file = tmp_path / "airports_top2.txt"
     airports_file.write_text("ATL\nORD\n", encoding="utf-8")
     monkeypatch.setattr(build_dataset, "load_config", lambda _: replace(
         cfg, paths={**cfg.paths, "interim": interim, "processed": processed, "reports": reports}))
     monkeypatch.setattr(build_dataset, "load_airports", lambda _: pd.DataFrame(
         {"iata": list(_AIRPORTS), "tz": list(_AIRPORTS.values())}))
     monkeypatch.setattr(sys, "argv", ["build_dataset.py", "--stage", "features", "--checkpoint", "6",
-                                      "--checkpoint", "0.5", "--airports-file", str(airports_file)])
+                                      "--checkpoint", "1", "--airports-file", str(airports_file)])
     build_dataset.main()
+    return processed, reports
 
-    for name in ["features_T6h.parquet", "features_T0.5h.parquet"]:
+
+def test_features_stage_writes_tables_and_audit(stubs, raw_case, cfg, tmp_path, monkeypatch):
+    processed, reports = _run_features_stage(raw_case, cfg, tmp_path, monkeypatch)
+    flights = raw_case[0]
+    for name in ["features_T6h.parquet", "features_T1h.parquet"]:
         df = pd.read_parquet(processed / name)
         assert set(df["origin"]) == set(TARGET_AIRPORTS)
         assert feature_groups(df)["G5"]
+    # at T-1h the cancelled leg's pushback is visible, at T-6h it is not
+    assert _by_flight_num(pd.read_parquet(processed / "features_T1h.parquet"), flights, 102)[
+        "g5_prev_departed_by_T"] == 1
+    assert _by_flight_num(pd.read_parquet(processed / "features_T6h.parquet"), flights, 102)[
+        "g5_prev_departed_by_T"] == 0
     assert (reports / "tables" / "column_audit.md").is_file()
+
+
+def test_features_stage_fails_without_the_raw_schedule(stubs, raw_case, cfg, tmp_path, monkeypatch):
+    with pytest.raises(FileNotFoundError, match="schedule.parquet"):
+        _run_features_stage(raw_case, cfg, tmp_path, monkeypatch, write_schedule=False)
+    assert not (tmp_path / "processed").exists()
+
+
