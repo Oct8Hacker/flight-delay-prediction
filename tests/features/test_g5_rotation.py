@@ -34,7 +34,11 @@ def _utc(s):
 
 def leg(tail, origin, dest, dep, arr, delay=0.0, arr_delay=None, diverted=False,
         cancelled=False, carrier="G4", flight_num=100, fl_date=None):
-    """One cleaned-schema row. Times are UTC strings. ``arr_delay`` defaults to ``delay``."""
+    """One cleaned-schema row. Times are UTC strings. ``arr_delay`` defaults to ``delay``.
+
+    ``cancelled`` means cancelled with no recorded departure, and ``diverted`` means it never
+    reached its destination. Legs cancelled after pushback, or diverted legs that did arrive,
+    are built from raw BTS rows below (``_from_raw``)."""
     dep, arr = _utc(dep), _utc(arr)
     arr_delay = delay if arr_delay is None else arr_delay
     gone = cancelled or diverted
@@ -306,17 +310,6 @@ def test_cancelled_prev_in_schedule_is_not_departed_by_T():
     assert r["g5_prev_departed_by_T"] == 0
     assert r["g5_prev_min_delay_by_T"] == 180
     assert r["g5_legs_sched_before"] == 2
-
-
-def test_fallback_without_schedule_skips_cancelled_prev_documented_gap():
-    """KNOWN GAP until the raw schedule exists: the cleaned table has no cancelled flights, so
-    the fallback takes the leg *before* the cancelled one as prev. That choice uses the
-    cancellation, which is not known at T. Remove this test when the schedule is wired in."""
-    flights, _ = _with_cancelled_prev()
-    r = build(flights).loc[2]
-    assert r["g5_sched_turn_min"] == 420  # 20:00 - 13:00, i.e. the DEN->ORD leg
-    assert r["g5_prev_departed_by_T"] == 1
-    assert r["g5_legs_sched_before"] == 1
 
 
 # ---------------------------------------------------------------- delays come from timestamps

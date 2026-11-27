@@ -12,20 +12,24 @@ at T it may not have happened yet. The rules that keep this leak-safe:
 - **What happened to it** is read only through actual times <= T. Departure delay appears
   only if it left by T, and arrival delay only if it landed by T. If it has not left, all we
   know is a lower bound: it is already ``T - sched_dep`` late.
-- **Undated outcomes are never read.** A diverted previous leg is "departed, not arrived"
-  (its ``actual_arr_utc`` is NaT). A cancelled one is "not departed by T" (``actual_dep_utc``
-  is NaT). The ``diverted``/``cancelled`` flags themselves have no timestamp.
-- **Cancelled legs must stay in the chain.** If they were dropped, the "previous" leg would
-  silently become the one before, a choice that uses the cancellation. So the chain comes
-  from the raw ``schedule`` (cancelled flights included) when one is given. TODO: until the
-  cleaning stage writes that schedule, the cleaned table is the fallback, and it has this
-  known gap (``test_fallback_without_schedule_skips_cancelled_prev_documented_gap``).
+- **Only timestamps are read.** A leg has departed by T if its ``actual_dep_utc`` <= T and
+  arrived if its ``actual_arr_utc`` <= T. Delays are those times minus the scheduled ones.
+  The ``cancelled`` and ``diverted`` flags have no timestamp and are never read. In the raw
+  schedule a cancelled leg keeps the departure BTS recorded for it (pushback before the
+  cancellation), and a diverted leg has an arrival only if it reached its scheduled
+  destination (BTS ``DivArrDelay``). Both are real events with real times.
+- **Cancelled legs stay in the chain.** If they were dropped, the "previous" leg would
+  silently become the one before, a choice that uses the cancellation. So the chain is the
+  raw ``schedule`` written by the cleaning stage, which keeps cancelled and diverted legs.
+  Limitation: a cancelled leg with no tail cannot be placed in any aircraft's chain (25,678
+  schedule rows over the study window, all of them cancelled), so for the next flight of that
+  aircraft the previous leg is still the one before.
 - **Missing tails** link to nothing: every feature is NaN and ``g5_has_prev_leg = 0``. A
-  wrong aircraft's leg is worse than no leg. Tail *validity* is decided by the cleaner
-  (``clean.py`` sets invalid tails to NaN), so this module applies no format rule of its own.
-  It only also treats empty or blank strings as missing. A raw schedule may not have been
-  through the cleaner, and a blank tail would otherwise join every blank-tail flight into one
-  fake aircraft.
+  wrong aircraft's leg is worse than no leg. Tails are normalised by the cleaner
+  (``clean.normalize_tail_numbers`` restores the N of Allegiant tails like ``323NV`` and
+  blanks only empty values), so this module applies no format rule of its own. It still
+  treats empty or blank strings as missing, because a blank tail would otherwise join every
+  blank-tail flight into one fake aircraft.
 - **"Today"** is the target's origin-local date of scheduled departure, not ``fl_date``,
   because BTS files a "2400" departure under the previous day.
 
@@ -102,16 +106,16 @@ def build_g5_rotation(
 ) -> pd.DataFrame:
     """G5 features for ``targets`` at checkpoints ``T``, aligned to ``targets.index``.
 
-    ``tz`` maps origin IATA -> IANA zone. ``schedule`` (raw, cancelled flights included, with
-    the cleaned columns; cancelled rows have NaT actual times) replaces ``flights`` as the
-    chain when given. ``max_gap_h`` defaults to ``rotation_max_gap_h`` from the config.
+    ``tz`` maps origin IATA -> IANA zone. ``schedule`` is the raw schedule from
+    ``clean.clean_bts_with_schedule`` and is the chain. The dataset build always passes it.
+    Without one, ``flights`` is the chain, which is right only if it holds every scheduled
+    leg (as in hand-built tests). ``max_gap_h`` defaults to ``rotation_max_gap_h``.
     """
     if max_gap_h is None:
         from flightdelay.config import load_config
 
         max_gap_h = load_config().rotation_max_gap_h
     T = _aligned_T(T, targets.index)
-    # TODO: once the cleaning stage writes the raw schedule, always pass it (see module doc).
     source = schedule if schedule is not None else flights
     if source is None:
         raise ValueError("need flights or a schedule to find previous legs")
@@ -239,11 +243,13 @@ G5_AUDIT_ROWS = [
     ("g5_sched_turn_min", _SCHED, "known-in-advance", "Scheduled turnaround: both times are from the schedule."),
     ("g5_prev_same_station", _SCHED, "known-in-advance",
      "Whether the previous leg lands at this flight's origin. 0 means a leg is missing between them."),
-    ("g5_prev_departed_by_T", _OBS, "observed-by-T", "Previous leg's actual departure <= T."),
+    ("g5_prev_departed_by_T", _OBS, "observed-by-T",
+     "Previous leg's actual departure <= T, also for a leg cancelled after pushback."),
     ("g5_prev_dep_delay", _OBS, "observed-by-T", "Shown only if the previous leg departed by T."),
     ("g5_prev_min_delay_by_T", _OBS, "observed-by-T",
      "Its delay if departed by T, else the lower bound max(0, T - scheduled departure)."),
-    ("g5_prev_arrived_by_T", _OBS, "observed-by-T", "Previous leg's actual arrival <= T. Diverted = never."),
+    ("g5_prev_arrived_by_T", _OBS, "observed-by-T", "Previous leg's actual arrival <= T. A diverted leg arrives only if it reached its "
+     "scheduled destination (BTS DivArrDelay)."),
     ("g5_prev_arr_delay", _OBS, "observed-by-T", "Shown only if the previous leg arrived by T."),
     ("g5_inbound_slack_min", _OBS, "observed-by-T",
      "Scheduled departure minus the earliest inbound arrival consistent with what is known at T."),
