@@ -38,7 +38,8 @@ CAT_COLS = ["g1_carrier", "g1_origin", "g1_dest"]
 class FeatureInputs:
     """Everything a builder may read. ``schedule`` is the raw schedule from the cleaning stage,
     cancelled and diverted legs included. The features stage always passes it and fails
-    without it. ``None`` makes G3 and G5 use ``flights`` (tests only). ``tz`` maps origin IATA
+    without it. ``None`` makes G3 and G5 use ``flights`` (tests only), which fails the leak check
+    by design: which cleaned rows exist after T is not known at T. ``tz`` maps origin IATA
     -> IANA zone."""
 
     flights: pd.DataFrame
