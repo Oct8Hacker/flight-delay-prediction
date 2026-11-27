@@ -48,3 +48,11 @@ def test_pca_variance(features):
     model.fit(features, np.arange(len(features)) % 2)
     assert model["pca"].explained_variance_ratio_.sum() >= 0.95
     assert np.isfinite(model.predict_proba(features)).all()
+
+def test_pca_keeps_wide_one_hot_inputs_sparse(features):
+    from scipy.sparse import issparse
+
+    X = pd.concat([features.assign(g1_dest=str(i)) for i in range(20)])
+    model = build_model("pca_logreg", {"n_components": 0.95}, 0)
+    model.fit(X, np.arange(len(X)) % 2)
+    assert issparse(model["preprocess"].transform(X))

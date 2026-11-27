@@ -84,8 +84,8 @@ def _pca_logreg(params, seed):
     params = params.copy()
     components = params.pop("n_components", 0.95)
     model = _logreg(params, seed)
-    model["preprocess"].set_params(sparse_threshold=0)
-    model.steps.insert(1, ("pca", PCA(n_components=components, random_state=seed)))
+    model["preprocess"].set_params(sparse_threshold=1.0)
+    model.steps.insert(1, ("pca", PCA(n_components=components, svd_solver="covariance_eigh", random_state=seed)))
     return model
 
 
