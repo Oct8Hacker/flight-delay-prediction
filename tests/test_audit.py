@@ -125,3 +125,45 @@ def test_write_audit_table(tmp_path):
     for title in audit.GROUP_SECTIONS.values():
         assert f"## {title}" in md
     assert "To be filled" in md  # empty groups say so instead of vanishing
+
+
+# ---------------------------------------------------------------- committed tables are current
+
+
+_REGEN = "run `python -m flightdelay.audit` and commit reports/tables/column_audit.{csv,md}"
+
+
+def _md_sections(text: str) -> dict[str, str]:
+    """``{"": header, title: body}`` from the markdown table, split on ``## `` headings."""
+    head, *parts = text.split("\n## ")
+    return {"": head, **{p.split("\n", 1)[0]: p for p in parts}}
+
+
+def _generatable_sections() -> list[str]:
+    """Sections this branch can generate: the static ones, and each group whose builder module
+    exists here. A group without its module is skipped, so a table generated on a branch that
+    has that builder does not fail here."""
+    import importlib.util
+
+    missing = {audit.GROUP_SECTIONS[g] for g, m in audit.GROUP_MODULES.items()
+               if importlib.util.find_spec(m) is None}
+    return [t for t in audit.sections() if t not in missing]
+
+
+def test_committed_audit_tables_are_current():
+    stem = audit.DEFAULT_OUT
+    committed_csv = pd.read_csv(stem.with_suffix(".csv"), dtype=str, keep_default_na=False)
+    committed_md = _md_sections(stem.with_suffix(".md").read_text(encoding="utf-8"))
+    fresh_csv = audit_frame().astype(str)
+    fresh_md = _md_sections(audit.to_markdown())
+
+    unknown = set(committed_md) - set(fresh_md)
+    assert not unknown, f"column_audit.md has sections the audit no longer has {sorted(unknown)}: {_REGEN}"
+    assert committed_md[""] == fresh_md[""], f"column_audit.md header is out of date: {_REGEN}"
+    stale = []
+    for title in _generatable_sections():
+        old = committed_csv.loc[committed_csv["section"] == title].reset_index(drop=True)
+        new = fresh_csv.loc[fresh_csv["section"] == title].reset_index(drop=True)
+        if not old.equals(new) or committed_md.get(title) != fresh_md[title]:
+            stale.append(title)
+    assert not stale, f"reports/tables/column_audit is out of date in {stale}: {_REGEN}"
