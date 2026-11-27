@@ -47,7 +47,6 @@ def main() -> None:
     parser.add_argument(
         "--airports-file",
         type=Path,
-        default=DEFAULT_CONFIG.with_name("airports_top30.txt"),
         help="One IATA code per line for --source weather",
     )
     args = parser.parse_args()
@@ -57,11 +56,12 @@ def main() -> None:
         airports = load_airports(cfg)
         logging.info("US airport records available: %d", len(airports))
     elif args.source == "weather":
-        if not args.airports_file.is_file():
-            parser.error(f"Airport list missing: {args.airports_file}. Run Task 3 first.")
-        stations = list(dict.fromkeys(args.airports_file.read_text(encoding="utf-8-sig").upper().split()))
+        airports_file = args.airports_file or DEFAULT_CONFIG.with_name(f"airports_top{cfg.n_top_airports}.txt")
+        if not airports_file.is_file():
+            parser.error(f"Airport list missing: {airports_file}. Run Task 3 first.")
+        stations = list(dict.fromkeys(airports_file.read_text(encoding="utf-8-sig").upper().split()))
         if not stations:
-            parser.error(f"Airport list is empty: {args.airports_file}")
+            parser.error(f"Airport list is empty: {airports_file}")
         _download_weather(cfg, stations)
     else:
         archives = download_bts(cfg)
