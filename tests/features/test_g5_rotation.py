@@ -343,6 +343,111 @@ def test_schedule_with_only_raw_schedule_columns():
     pd.testing.assert_frame_equal(from_schedule, build(flights, hours=0.5))
 
 
+# ---------------------------------------------------------------- real schedule from raw BTS rows
+#
+# Raw rows go through the cleaner's clean_bts_with_schedule, so these tests use the schedule
+# exactly as the dataset build writes it (no delay columns, cancelled and diverted legs kept).
+# Aircraft 323NV on 2024-01-15: DEN->ORD 11:00-13:30Z, ORD->PHX 16:00-19:00Z, then the target
+# PHX->ORD at 20:00Z. At T-0.5h, T = 19:30Z.
+
+_RAW_AIRPORTS = pd.DataFrame({"iata": list(TZ), "tz": list(TZ.values())})
+
+
+def _raw_leg(flight_num, origin, dest, crs_dep, elapsed, **kw):
+    return {
+        "FlightDate": "2024-01-15", "Reporting_Airline": "G4", "Tail_Number": "323NV",
+        "Flight_Number_Reporting_Airline": str(flight_num), "Origin": origin, "Dest": dest,
+        "CRSDepTime": crs_dep, "DepTime": None, "DepDelay": 0.0, "CRSArrTime": None,
+        "ArrDelay": 0.0, "CRSElapsedTime": float(elapsed), "Cancelled": 0.0, "Diverted": 0.0,
+        "Distance": 1000.0, "DivReachedDest": None, "DivArrDelay": None,
+    } | kw
+
+
+def _from_raw(**prev):
+    """Clean the three raw legs. ``prev`` overrides BTS fields of the ORD->PHX leg."""
+    from flightdelay.clean import clean_bts_with_schedule
+
+    raw = pd.DataFrame([
+        _raw_leg(100, "DEN", "ORD", "0400", 150),
+        _raw_leg(101, "ORD", "PHX", "1000", 180, **prev),
+        _raw_leg(102, "PHX", "ORD", "1300", 180),
+    ])
+    raw["DivReachedDest"] = raw["DivReachedDest"].astype("Int8")
+    flights, schedule, _ = clean_bts_with_schedule(raw, _RAW_AIRPORTS, _cfg)
+    assert schedule.columns.tolist() == SCHEDULE_COLUMNS
+    return flights, schedule
+
+
+def _target_from_raw(flights, schedule):
+    target = flights.loc[flights["flight_num"].eq(102)]
+    return build(flights, hours=0.5, targets=target, schedule=schedule).iloc[0]
+
+
+def test_raw_schedule_keeps_cancelled_previous_leg_in_the_chain():
+    flights, schedule = _from_raw(Cancelled=1.0, DepDelay=None, ArrDelay=None)
+    assert 101 not in flights["flight_num"].tolist()
+    r = _target_from_raw(flights, schedule)
+    assert r["g5_has_prev_leg"] == 1
+    assert r["g5_sched_turn_min"] == 60          # the cancelled ORD->PHX leg, not DEN->ORD
+    assert r["g5_prev_same_station"] == 1
+    assert r["g5_prev_departed_by_T"] == 0
+    assert r["g5_prev_min_delay_by_T"] == 210    # T 19:30Z - scheduled 16:00Z
+    assert r["g5_inbound_slack_min"] == -150     # can't leave before T, then 180 min block
+    assert r["g5_legs_sched_before"] == 2
+    assert r["g5_legs_flown_by_T"] == 1
+
+
+def test_raw_schedule_cancelled_after_pushback_counts_as_departed():
+    # BTS records a departure (5 min late) for a flight that was cancelled afterwards. The
+    # pushback was observable at 16:05Z, so G5 shows it. The cancellation has no timestamp
+    # and is never read.
+    flights, schedule = _from_raw(Cancelled=1.0, DepDelay=5.0, ArrDelay=None)
+    r = _target_from_raw(flights, schedule)
+    assert r["g5_sched_turn_min"] == 60
+    assert r["g5_prev_departed_by_T"] == 1
+    assert r["g5_prev_dep_delay"] == 5
+    assert r["g5_prev_arrived_by_T"] == 0
+    assert np.isnan(r["g5_prev_arr_delay"])
+    assert r["g5_inbound_slack_min"] == 55       # 20:00Z - (16:05Z + 180 min)
+    assert r["g5_legs_flown_by_T"] == 2
+
+
+@pytest.mark.parametrize("prev", [
+    {"Cancelled": 1.0, "DepDelay": 5.0, "ArrDelay": None},
+    {"Cancelled": 1.0, "DepDelay": None, "ArrDelay": None},
+    {"Diverted": 1.0, "ArrDelay": None, "DivReachedDest": 1, "DivArrDelay": 20.0},
+])
+def test_g5_never_reads_the_cancelled_or_diverted_flags(prev):
+    flights, schedule = _from_raw(**prev)
+    expected = _target_from_raw(flights, schedule)
+    for flipped in (schedule.drop(columns=["cancelled", "diverted"]),
+                    schedule.assign(cancelled=~schedule["cancelled"], diverted=~schedule["diverted"])):
+        pd.testing.assert_series_equal(_target_from_raw(flights, flipped), expected)
+
+
+def test_raw_schedule_diverted_leg_that_reached_its_destination_arrives():
+    # BTS DivArrDelay: the diverted leg reached PHX 20 min late, at 19:20Z <= T
+    flights, schedule = _from_raw(Diverted=1.0, ArrDelay=None, DivReachedDest=1, DivArrDelay=20.0)
+    r = _target_from_raw(flights, schedule)
+    assert r["g5_prev_arrived_by_T"] == 1
+    assert r["g5_prev_arr_delay"] == 20
+    assert r["g5_inbound_slack_min"] == 40
+
+
+def test_raw_schedule_diverted_leg_that_never_reached_its_destination():
+    flights, schedule = _from_raw(Diverted=1.0, ArrDelay=None, DivReachedDest=0, DivArrDelay=None)
+    r = _target_from_raw(flights, schedule)
+    assert r["g5_prev_departed_by_T"] == 1
+    assert r["g5_prev_arrived_by_T"] == 0
+    assert np.isnan(r["g5_prev_arr_delay"])
+
+
+def test_raw_allegiant_tail_links_through_the_raw_schedule():
+    flights, schedule = _from_raw()
+    assert set(schedule["tail"]) == {"N323NV"}
+    assert _target_from_raw(flights, schedule)["g5_has_prev_leg"] == 1
+
+
 # ---------------------------------------------------------------- Allegiant tails
 
 
