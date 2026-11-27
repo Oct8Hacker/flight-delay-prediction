@@ -62,7 +62,7 @@ class GroupSpec:
 
 GROUPS: tuple[GroupSpec, ...] = (
     GroupSpec("G1", "flightdelay.features.schedule", "build_g1_schedule", "Aryan",
-              lambda f, t, T, i, c: f(t)),
+              lambda f, t, T, i, c: f(t, tz=i.tz)),
     GroupSpec("G2", "flightdelay.features.history", "build_g2_history", "Om",
               lambda f, t, T, i, c: f(t, i.flights, T)),
     # congestion counts come from the raw schedule (cancelled flights included)

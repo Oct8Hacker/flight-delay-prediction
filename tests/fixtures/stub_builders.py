@@ -28,14 +28,18 @@ def _ns(s: pd.Series) -> np.ndarray:
     return s.dt.tz_convert("UTC").dt.tz_localize(None).to_numpy(dtype="datetime64[ns]")
 
 
-def build_g1_schedule(targets):
-    """Schedule-only columns (known in advance)."""
+def build_g1_schedule(targets, *, tz):
+    """Schedule-only columns (known in advance). Same signature as the real G1 (PR #14):
+    ``tz`` maps origin IATA -> IANA zone, for the origin-local hour."""
     out = pd.DataFrame(index=targets.index)
     for c in ["carrier", "origin", "dest"]:
         out[f"g1_{c}"] = targets[c].astype("category")
     out["g1_distance"] = targets["distance"].astype("float32")
     out["g1_sched_block_min"] = targets["crs_elapsed_min"].astype("float32")
-    out["g1_dow_utc"] = targets["sched_dep_utc"].dt.day_of_week.astype("int8")
+    hour = pd.Series(0, index=targets.index, dtype="int8")
+    for zone, idx in targets.groupby(targets["origin"].map(tz), sort=False).groups.items():
+        hour.loc[idx] = targets.loc[idx, "sched_dep_utc"].dt.tz_convert(zone).dt.hour.astype("int8")
+    out["g1_hour_local"] = hour
     for c in list(out.columns):
         out[asof_col(c)] = known_in_advance(targets.index)
     return out
@@ -43,7 +47,7 @@ def build_g1_schedule(targets):
 
 G1_AUDIT_ROWS = [(c, "stub: schedule", "known-in-advance", "stub")
                  for c in ["g1_carrier", "g1_origin", "g1_dest", "g1_distance",
-                           "g1_sched_block_min", "g1_dow_utc"]]
+                           "g1_sched_block_min", "g1_hour_local"]]
 
 
 def build_g2_history(targets, flights, T):
