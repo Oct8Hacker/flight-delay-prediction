@@ -8,6 +8,13 @@ import pandas as pd
 from flightdelay.config import Config
 
 
+def normalize_tail_numbers(values: pd.Series) -> pd.Series:
+    """Restore omitted US registration prefixes and retain recorded identifiers."""
+    tails = values.astype("string").str.strip()
+    us_without_prefix = tails.str.fullmatch(r"[0-9]{1,4}[A-Z]{0,2}", na=False)
+    return tails.mask(us_without_prefix, "N" + tails).mask(tails.eq(""))
+
+
 def _scheduled_departures(
     dates: pd.Series, clocks: pd.Series, zones: pd.Series
 ) -> pd.Series:
@@ -60,8 +67,7 @@ def clean_bts(
     arr_delay = rows["ArrDelay"].astype("float32").replace([np.inf, -np.inf], np.nan)
     sched_arr = sched_dep + pd.to_timedelta(elapsed, unit="min")
     diverted = rows["Diverted"].eq(1).fillna(False).astype("bool")
-    tail = rows["Tail_Number"].astype("string")
-    tail = tail.where(tail.str.startswith("N", na=False))
+    tail = normalize_tail_numbers(rows["Tail_Number"])
 
     flights = pd.DataFrame(
         {
@@ -86,6 +92,11 @@ def clean_bts(
         },
         index=rows.index,
     ).reset_index(drop=True)
+    flight_key = ["carrier", "flight_num", "fl_date", "origin"]
+    duplicates = flights.duplicated(flight_key)
+    if duplicates.any():
+        duplicate_key = flights.loc[duplicates, flight_key].iloc[0].to_dict()
+        raise ValueError(f"Duplicate BTS flight key: {duplicate_key}")
     report["duplicate_rows"] = int(raw.duplicated().sum())
     report["missing_or_invalid_tail"] = int(tail.isna().sum())
     report["missing_elapsed_time"] = int(elapsed.isna().sum())

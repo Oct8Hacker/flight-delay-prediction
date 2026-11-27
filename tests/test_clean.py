@@ -37,7 +37,10 @@ def _raw(*overrides):
         "Diverted": 0,
         "Distance": 1440.0,
     }
-    return pd.DataFrame([base | row for row in overrides])
+    return pd.DataFrame(
+        [base | {"Flight_Number_Reporting_Airline": str(42 + i)} | row
+         for i, row in enumerate(overrides)]
+    )
 
 
 def test_2400_rolls_to_next_day(airports, cfg):
@@ -109,22 +112,28 @@ def test_late_label_boundary(airports, cfg):
     assert flights["late"].dtype == "int8"
 
 
-def test_bad_tail_becomes_nan(airports, cfg):
+def test_allegiant_tail_is_normalized_and_only_empty_tails_are_missing(airports, cfg):
     from flightdelay.clean import clean_bts
 
-    raw = _raw({"Tail_Number": None}, {"Tail_Number": "BAD42"}, {"Tail_Number": "N123AA"})
+    raw = _raw(
+        {"Tail_Number": None}, {"Tail_Number": " "}, {"Tail_Number": "N123AA"},
+        {"Reporting_Airline": "G4", "Tail_Number": "323NV"},
+        {"Reporting_Airline": "G4", "Tail_Number": "SS1"},
+    )
     flights, report = clean_bts(raw, airports, cfg)
 
-    assert flights["tail"].isna().tolist() == [True, True, False]
-    assert flights.loc[2, "tail"] == "N123AA"
+    assert flights["tail"].isna().tolist() == [True, True, False, False, False]
+    assert flights["tail"].dropna().tolist() == ["N123AA", "N323NV", "SS1"]
     assert report["missing_or_invalid_tail"] == 2
 
 
 def test_invalid_and_duplicate_rows_are_counted(airports, cfg):
     from flightdelay.clean import clean_bts
 
+    cancelled = {"Cancelled": 1, "Flight_Number_Reporting_Airline": "1"}
+    missing_delay = {"DepDelay": None, "Flight_Number_Reporting_Airline": "2"}
     raw = _raw(
-        {"Cancelled": 1}, {"Cancelled": 1}, {"DepDelay": None}, {"DepDelay": None},
+        cancelled, cancelled, missing_delay, missing_delay,
         {"Origin": "ZZZ"}, {"CRSDepTime": "1260"},
         {"Flight_Number_Reporting_Airline": "BAD"}, {}, {},
     )
@@ -135,9 +144,21 @@ def test_invalid_and_duplicate_rows_are_counted(airports, cfg):
     assert report["dropped_unknown_origin_tz"] == 1
     assert report["dropped_invalid_schedule"] == 1
     assert report["dropped_invalid_flight_number"] == 1
-    assert report["duplicate_rows"] == 3
+    assert report["duplicate_rows"] == 2
     assert report["output_rows"] == len(flights) == 2
     assert flights["flight_id"].tolist() == [0, 1]
+
+
+def test_rejects_duplicate_flight_keys(airports, cfg):
+    from flightdelay.clean import clean_bts
+
+    raw = _raw(
+        {"Flight_Number_Reporting_Airline": "42"},
+        {"Flight_Number_Reporting_Airline": "42", "CRSDepTime": "1230"},
+    )
+
+    with pytest.raises(ValueError, match="Duplicate BTS flight key"):
+        clean_bts(raw, airports, cfg)
 
 
 def test_top_airports_uses_development_dates_and_stable_ties(cfg):
@@ -154,7 +175,10 @@ def test_top_airports_uses_development_dates_and_stable_ties(cfg):
     assert top_airports(flights, replace(cfg, n_top_airports=2)) == ["BOS", "ORD"]
 
 
-def test_clean_stage_writes_partitioned_flights_and_dev_airports(cfg, tmp_path, monkeypatch):
+@pytest.mark.parametrize("override_airports_file", [False, True])
+def test_clean_stage_writes_partitioned_flights_and_dev_airports(
+    cfg, tmp_path, monkeypatch, override_airports_file
+):
     from scripts import build_dataset
 
     raw = tmp_path / "raw"
@@ -170,14 +194,21 @@ def test_clean_stage_writes_partitioned_flights_and_dev_airports(cfg, tmp_path, 
             archive.writestr("flights.csv", _raw({"FlightDate": day, "Origin": origin}).to_csv(index=False))
     interim = tmp_path / "interim"
     reports = tmp_path / "reports"
+    config_file = tmp_path / "default.yaml"
+    monkeypatch.setattr(build_dataset, "DEFAULT_CONFIG", config_file)
     monkeypatch.setattr(build_dataset, "load_config", lambda _: replace(
         cfg,
         window_start=pd.Timestamp("2024-04-01", tz="UTC"),
         window_end=pd.Timestamp("2024-05-31 23:59:59", tz="UTC"),
+        n_top_airports=2,
         paths={"raw": raw, "interim": interim, "reports": reports},
     ))
-    airports_file = tmp_path / "airports_top30.txt"
-    monkeypatch.setattr(sys, "argv", ["build_dataset.py", "--stage", "clean", "--airports-file", str(airports_file)])
+    args = ["build_dataset.py", "--stage", "clean"]
+    airports_file = tmp_path / "airports_top2.txt"
+    if override_airports_file:
+        airports_file = tmp_path / "custom-airports.txt"
+        args.extend(["--airports-file", str(airports_file)])
+    monkeypatch.setattr(sys, "argv", args)
 
     def unexpected_parquet_reread(*args, **kwargs):
         pytest.fail("Development counts should be aggregated while writing monthly batches")

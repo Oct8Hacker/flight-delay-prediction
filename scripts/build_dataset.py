@@ -64,8 +64,8 @@ def main() -> None:
     parser.add_argument("--stage", choices=["clean"], default="clean")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="Config YAML path")
     parser.add_argument(
-        "--airports-file", type=Path, default=DEFAULT_CONFIG.with_name("airports_top30.txt"),
-        help="Where to write the development airport list",
+        "--airports-file", type=Path,
+        help="Where to write the development airport list (default: configs/airports_top<N>.txt)",
     )
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -77,7 +77,10 @@ def main() -> None:
     missing = [path.name for path in archives if not path.is_file()]
     if missing:
         parser.error(f"Missing BTS archives: {', '.join(missing)}. Run scripts/download_data.py first.")
-    _build_clean_dataset(cfg, archives, args.airports_file)
+    airports_file = args.airports_file or DEFAULT_CONFIG.with_name(
+        f"airports_top{cfg.n_top_airports}.txt"
+    )
+    _build_clean_dataset(cfg, archives, airports_file)
 
 
 if __name__ == "__main__":
