@@ -32,3 +32,18 @@ def test_run_cv_uses_supplied_folds_and_seeds():
     assert results.checkpoint.tolist() == [6, 6]
     assert np.allclose(results.pr_auc, 0.75)
     assert np.allclose(results.brier, (3 * 0.75**2 + 0.25**2) / 4)
+
+def test_run_cv_accepts_a_plain_feature_frame():
+    from types import SimpleNamespace
+
+    import pandas as pd
+
+    from flightdelay.evaluate import run_cv
+
+    df = pd.DataFrame({"g1_distance": range(4), "late": [0, 1, 1, 0],
+                       "dep_delay_min": [0, 20, 30, 0]})
+    splits = SimpleNamespace(folds=[([0, 1], [2, 3])])
+    result = run_cv("majority", df, splits, {}, [0], ["g1_distance"])
+    assert result.checkpoint.isna().all()
+    df.attrs["checkpoint"] = 1
+    assert run_cv("majority", df, splits, {}, [0], ["g1_distance"]).checkpoint.tolist() == [1]

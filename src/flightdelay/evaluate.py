@@ -24,7 +24,11 @@ def score(y, p, delay_min):
     }
 
 def run_cv(name, df, splits, params, seeds, feature_cols, *, checkpoint=None):
-    """Fit a fresh pipeline per positional fold and seed; label each result with its checkpoint."""
+    """Fit a fresh pipeline per positional fold and seed; use an explicit checkpoint or the frame attribute.
+
+    An unlabeled input yields an unlabeled result. Benchmark callers loading a
+    checkpoint-specific file should pass its horizon explicitly.
+    """
     from time import perf_counter
 
     import pandas as pd
@@ -32,7 +36,7 @@ def run_cv(name, df, splits, params, seeds, feature_cols, *, checkpoint=None):
     from flightdelay.models.registry import build_model
 
     if checkpoint is None:
-        checkpoint = df.attrs["checkpoint"]
+        checkpoint = df.attrs.get("checkpoint")
     if set(feature_cols) & {"flight_id", "sched_dep_utc", "origin", "late", "dep_delay_min"}:
         raise ValueError("Only predictor columns can be passed to the model")
     rows = []
