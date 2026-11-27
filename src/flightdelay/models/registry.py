@@ -2,6 +2,7 @@
 
 import numpy as np
 from sklearn.base import BaseEstimator, ClassifierMixin
+from sklearn.decomposition import PCA
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
@@ -38,13 +39,6 @@ def _historical(params, seed):
     return Pipeline([("model", HistoricalRate(**params))])
 
 
-MODEL_BUILDERS = {"majority": _majority, "hist_rate": _historical}
-MODEL_NAMES = list(MODEL_BUILDERS)
-
-
-def build_model(name, params, seed):
-    return MODEL_BUILDERS[name](params, seed)
-
 def _categorical(X):
     return [c for c in X if c in ("g1_carrier", "g1_origin", "g1_dest")]
 
@@ -66,15 +60,11 @@ def _decision_tree(params, seed):
     return _tree_pipeline(DecisionTreeClassifier(random_state=seed, **params))
 
 
-MODEL_BUILDERS["decision_tree"] = _decision_tree
-MODEL_NAMES = list(MODEL_BUILDERS)
 
 def _random_forest(params, seed):
     return _tree_pipeline(RandomForestClassifier(random_state=seed, **params))
 
 
-MODEL_BUILDERS["random_forest"] = _random_forest
-MODEL_NAMES = list(MODEL_BUILDERS)
 
 def _linear_preprocessor():
     numeric = Pipeline([("impute", SimpleImputer(strategy="median", add_indicator=True)),
@@ -89,5 +79,26 @@ def _logreg(params, seed):
                      ("model", LogisticRegression(max_iter=1000, random_state=seed, **params))])
 
 
-MODEL_BUILDERS["logreg"] = _logreg
+
+def _pca_logreg(params, seed):
+    params = params.copy()
+    components = params.pop("n_components", 0.95)
+    model = _logreg(params, seed)
+    model["preprocess"].set_params(sparse_threshold=0)
+    model.steps.insert(1, ("pca", PCA(n_components=components, random_state=seed)))
+    return model
+
+
+MODEL_BUILDERS = {
+    "majority": _majority,
+    "hist_rate": _historical,
+    "decision_tree": _decision_tree,
+    "random_forest": _random_forest,
+    "logreg": _logreg,
+    "pca_logreg": _pca_logreg,
+}
 MODEL_NAMES = list(MODEL_BUILDERS)
+
+
+def build_model(name, params, seed):
+    return MODEL_BUILDERS[name](params, seed)

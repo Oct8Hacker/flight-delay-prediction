@@ -42,3 +42,9 @@ def test_logreg_scaler_uses_training_rows_only(features):
     model.predict_proba(features.iloc[:2].assign(g1_distance=1e9, g1_origin="NEW"))
     scaler = model["preprocess"].named_transformers_["numeric"]["scale"]
     assert scaler.mean_[1] == pytest.approx(features.g1_distance.mean())
+
+def test_pca_variance(features):
+    model = build_model("pca_logreg", {"n_components": 0.95}, 0)
+    model.fit(features, np.arange(len(features)) % 2)
+    assert model["pca"].explained_variance_ratio_.sum() >= 0.95
+    assert np.isfinite(model.predict_proba(features)).all()
