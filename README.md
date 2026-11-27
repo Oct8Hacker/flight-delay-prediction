@@ -48,7 +48,7 @@ The dataset build (`flightdelay.features.build`) refuses any group that breaks t
 - **Other flights count only if they *actually* happened by T** (`actual_dep_utc <= T`), not if they were *scheduled* by T. Never read `diverted` or `cancelled`: BTS gives them no timestamp.
 - **Audit rows.** Define `GX_AUDIT_ROWS` in your module: `(column, source, audit_type, justification)` tuples, with `audit_type` one of `known-in-advance`, `observed-by-T`, `static` or `outcome-like`. Then run `python -m flightdelay.audit` and commit `reports/tables/column_audit.*`.
 
-**Example** (simple and slow on purpose):
+**Example.** Illustrative example only, not the real G3 design; Taneesh owns G3. It's kept simple and slow on purpose:
 ```python
 import pandas as pd
 from flightdelay.features.leak import asof_col, known_in_advance
