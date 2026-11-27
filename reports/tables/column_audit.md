@@ -10,7 +10,7 @@ Types: **known-in-advance** (published schedule/calendar), **observed-by-T** (an
 |---|---|---|---|
 | `FlightDate` | known-in-advance | Scheduled local date of departure, published with the schedule. | BTS |
 | `Reporting_Airline` | known-in-advance | Operating carrier, fixed by the schedule. | BTS |
-| `Tail_Number` | known-in-advance | Aircraft assignments are planned in advance and most flights keep them. BTS records the aircraft that actually flew, so a same-day swap leaks a little future information into the rotation links. We measure the impact by comparing G5's contribution at the 6 h and 0.5 h checkpoints. | BTS |
+| `Tail_Number` | known-in-advance | Aircraft assignments are planned in advance and most flights keep them. BTS records the aircraft that actually flew, so a same-day swap puts future information into the rotation links. Limitation: BTS does not record the planned aircraft, so the swap effect cannot be measured or separated from G5's real signal, and its bias has no known sign. | BTS |
 | `Flight_Number_Reporting_Airline` | known-in-advance | Flight number, fixed by the schedule. | BTS |
 | `Origin` | known-in-advance | Scheduled origin airport. | BTS |
 | `Dest` | known-in-advance | Scheduled destination airport. | BTS |
@@ -61,7 +61,7 @@ Types: **known-in-advance** (published schedule/calendar), **observed-by-T** (an
 | `flight_id` | known-in-advance | Row identifier (meta column). Never a feature. | clean_bts |
 | `fl_date` | known-in-advance | BTS scheduled date. A 2400 departure keeps the previous day here, so 'today' uses the origin-local date of sched_dep_utc instead. | BTS FlightDate |
 | `carrier` | known-in-advance | Operating carrier from the schedule. | BTS Reporting_Airline |
-| `tail` | known-in-advance | Normalised tail (N-prefixed). NaN when missing or invalid. Same planned-vs-flown caveat as Tail_Number (same-day swaps leak a little). | BTS Tail_Number |
+| `tail` | known-in-advance | Normalised tail (N-prefixed). NaN when missing or invalid. Same planned-vs-flown limitation as Tail_Number. | BTS Tail_Number |
 | `flight_num` | known-in-advance | Scheduled flight number. | BTS Flight_Number_Reporting_Airline |
 | `origin` | known-in-advance | Scheduled origin. | BTS Origin |
 | `dest` | known-in-advance | Scheduled destination. | BTS Dest |
