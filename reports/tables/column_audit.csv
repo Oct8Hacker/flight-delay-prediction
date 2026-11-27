@@ -1,7 +1,7 @@
 section,column,source,audit_type,justification
 BTS raw (read),FlightDate,BTS,known-in-advance,"Scheduled local date of departure, published with the schedule."
 BTS raw (read),Reporting_Airline,BTS,known-in-advance,"Operating carrier, fixed by the schedule."
-BTS raw (read),Tail_Number,BTS,known-in-advance,"Aircraft assignments are planned in advance and most flights keep them. BTS records the aircraft that actually flew, so a same-day swap leaks a little future information into the rotation links. We measure the impact by comparing G5's contribution at the 6 h and 0.5 h checkpoints."
+BTS raw (read),Tail_Number,BTS,known-in-advance,"Aircraft assignments are planned in advance and most flights keep them. BTS records the aircraft that actually flew, so a same-day swap puts future information into the rotation links. Limitation: BTS does not record the planned aircraft, so the swap effect cannot be measured or separated from G5's real signal, and its bias has no known sign."
 BTS raw (read),Flight_Number_Reporting_Airline,BTS,known-in-advance,"Flight number, fixed by the schedule."
 BTS raw (read),Origin,BTS,known-in-advance,Scheduled origin airport.
 BTS raw (read),Dest,BTS,known-in-advance,Scheduled destination airport.

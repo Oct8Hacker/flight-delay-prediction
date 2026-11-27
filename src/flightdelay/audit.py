@@ -70,9 +70,10 @@ BTS_READ: list[AuditRow] = as_rows([
     ("Reporting_Airline", "BTS", KNOWN, "Operating carrier, fixed by the schedule."),
     ("Tail_Number", "BTS", KNOWN,
      "Aircraft assignments are planned in advance and most flights keep them. BTS records the "
-     "aircraft that actually flew, so a same-day swap leaks a little future information into "
-     "the rotation links. We measure the impact by comparing G5's contribution at the 6 h and "
-     "0.5 h checkpoints."),
+     "aircraft that actually flew, so a same-day swap puts future information into the "
+     "rotation links. Limitation: BTS does not record the planned aircraft, so the swap "
+     "effect cannot be measured or separated from G5's real signal, and its bias has no "
+     "known sign."),
     ("Flight_Number_Reporting_Airline", "BTS", KNOWN, "Flight number, fixed by the schedule."),
     ("Origin", "BTS", KNOWN, "Scheduled origin airport."),
     ("Dest", "BTS", KNOWN, "Scheduled destination airport."),

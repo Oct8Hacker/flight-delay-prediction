@@ -10,7 +10,7 @@ Types: **known-in-advance** (published schedule/calendar), **observed-by-T** (an
 |---|---|---|---|
 | `FlightDate` | known-in-advance | Scheduled local date of departure, published with the schedule. | BTS |
 | `Reporting_Airline` | known-in-advance | Operating carrier, fixed by the schedule. | BTS |
-| `Tail_Number` | known-in-advance | Aircraft assignments are planned in advance and most flights keep them. BTS records the aircraft that actually flew, so a same-day swap leaks a little future information into the rotation links. We measure the impact by comparing G5's contribution at the 6 h and 0.5 h checkpoints. | BTS |
+| `Tail_Number` | known-in-advance | Aircraft assignments are planned in advance and most flights keep them. BTS records the aircraft that actually flew, so a same-day swap puts future information into the rotation links. Limitation: BTS does not record the planned aircraft, so the swap effect cannot be measured or separated from G5's real signal, and its bias has no known sign. | BTS |
 | `Flight_Number_Reporting_Airline` | known-in-advance | Flight number, fixed by the schedule. | BTS |
 | `Origin` | known-in-advance | Scheduled origin airport. | BTS |
 | `Dest` | known-in-advance | Scheduled destination airport. | BTS |

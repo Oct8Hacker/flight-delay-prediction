@@ -118,7 +118,7 @@ docs/brief/  docs/superpowers/{specs,plans}/  data/ (git-ignored) data/MANIFEST.
 - Prev leg = the same tail's flight with the latest `sched_dep_utc` before the target's, within 18h. Found with a groupby-shift on tail sorted by `sched_dep_utc` (schedule = known in advance).
 - [ ] Tests: `test_g5_hides_delay_not_yet_observed` (prev departs T+5min → `prev_departed_by_T=0`, `prev_dep_delay` NaN). `test_g5_lower_bound_when_overdue`. `test_g5_nan_tail_has_no_prev`. `test_g5_gap_over_18h_no_prev`. `test_g5_matches_naive`.
 - [ ] Implement, pass, commit.
-- [ ] TODO (tail-swap look-ahead): BTS `Tail_Number` is the aircraft that actually flew, not the planned one, so same-day swaps leak a little future information into the rotation links. Measure it: compare G5's contribution (ladder +G5 delta in PR-AUC) at the 6 h and 0.5 h checkpoints (Task 14 time curve), and report it in the G5 subsection.
+- [ ] TODO: G5 checkpoint ablation: how much rotation information adds vs lead time (`scripts/analysis/g5_checkpoint_ablation.py`). Not a measure of the tail-swap effect.
 
 ### Task 10: Build dataset + column audit
 **Files:** `features/build.py`, `src/flightdelay/audit.py`, `scripts/build_dataset.py` (stage `features`), `tests/test_build_and_audit.py`
