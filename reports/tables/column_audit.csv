@@ -1,0 +1,74 @@
+section,column,source,audit_type,justification
+BTS raw (read),FlightDate,BTS,known-in-advance,"Scheduled local date of departure, published with the schedule."
+BTS raw (read),Reporting_Airline,BTS,known-in-advance,"Operating carrier, fixed by the schedule."
+BTS raw (read),Tail_Number,BTS,known-in-advance,"Aircraft assignment, normally set the day before. BTS records the tail that actually flew, so a same-day aircraft swap is a small, documented look-ahead in the rotation links."
+BTS raw (read),Flight_Number_Reporting_Airline,BTS,known-in-advance,"Flight number, fixed by the schedule."
+BTS raw (read),Origin,BTS,known-in-advance,Scheduled origin airport.
+BTS raw (read),Dest,BTS,known-in-advance,Scheduled destination airport.
+BTS raw (read),CRSDepTime,BTS,known-in-advance,"Scheduled (CRS) local departure time, hhmm, including 2400."
+BTS raw (read),DepTime,BTS,outcome-like,Actual local departure clock time. Not used: actual_dep_utc is built from DepDelay instead.
+BTS raw (read),DepDelay,BTS,outcome-like,Minutes late at departure: the source of the LATE label. Never a feature for this flight. Other flights' values enter features only through an actual time <= T.
+BTS raw (read),CRSArrTime,BTS,known-in-advance,Scheduled local arrival time.
+BTS raw (read),ArrDelay,BTS,outcome-like,"Minutes late at arrival, known only after this flight lands. Never a feature for this flight. Other flights' values enter features only through an actual time <= T."
+BTS raw (read),CRSElapsedTime,BTS,known-in-advance,Scheduled block time in minutes.
+BTS raw (read),Cancelled,BTS,outcome-like,"Cancellation flag. BTS gives no time for it, so it can never be shown to be known by T. A cancelled leg counts as 'not departed by T'."
+BTS raw (read),Diverted,BTS,outcome-like,"Diversion flag. BTS gives no time for it, so it can never be shown to be known by T. A diverted leg counts as 'departed, not arrived'."
+BTS raw (read),Distance,BTS,known-in-advance,"Distance between the airports in miles, fixed by the route."
+BTS raw (not read),DepTimeBlk,BTS (not read),known-in-advance,Scheduled departure hour block. Redundant with CRSDepTime.
+BTS raw (not read),ArrTimeBlk,BTS (not read),known-in-advance,Scheduled arrival hour block. Redundant with CRSArrTime.
+BTS raw (not read),DepDelayMinutes,BTS (not read),outcome-like,DepDelay floored at 0: this flight's outcome.
+BTS raw (not read),DepDel15,BTS (not read),outcome-like,Equal to the LATE label itself.
+BTS raw (not read),DepartureDelayGroups,BTS (not read),outcome-like,Binned DepDelay: this flight's outcome.
+BTS raw (not read),TaxiOut,BTS (not read),outcome-like,"Taxi-out minutes, measured after pushback."
+BTS raw (not read),WheelsOff,BTS (not read),outcome-like,"Take-off time, after departure."
+BTS raw (not read),WheelsOn,BTS (not read),outcome-like,"Landing time, after departure."
+BTS raw (not read),TaxiIn,BTS (not read),outcome-like,"Taxi-in minutes, after landing."
+BTS raw (not read),ArrTime,BTS (not read),outcome-like,Actual arrival clock time.
+BTS raw (not read),ArrDelayMinutes,BTS (not read),outcome-like,ArrDelay floored at 0.
+BTS raw (not read),ArrDel15,BTS (not read),outcome-like,Arrival-late flag.
+BTS raw (not read),ArrivalDelayGroups,BTS (not read),outcome-like,Binned ArrDelay.
+BTS raw (not read),CancellationCode,BTS (not read),outcome-like,"Reason for a cancellation. BTS gives no time for it, so it can never be shown to be known by T."
+BTS raw (not read),ActualElapsedTime,BTS (not read),outcome-like,"Actual gate-to-gate minutes, after arrival."
+BTS raw (not read),AirTime,BTS (not read),outcome-like,"Actual airborne minutes, after arrival."
+BTS raw (not read),CarrierDelay,BTS (not read),outcome-like,"Delay-cause minutes, assigned after the flight."
+BTS raw (not read),WeatherDelay,BTS (not read),outcome-like,"Delay-cause minutes, assigned after the flight."
+BTS raw (not read),NASDelay,BTS (not read),outcome-like,"Delay-cause minutes, assigned after the flight."
+BTS raw (not read),SecurityDelay,BTS (not read),outcome-like,"Delay-cause minutes, assigned after the flight."
+BTS raw (not read),LateAircraftDelay,BTS (not read),outcome-like,"Delay-cause minutes, assigned after the flight. This is what G5 estimates honestly."
+BTS raw (not read),FirstDepTime,BTS (not read),outcome-like,First gate departure time for a flight that returned to the gate.
+BTS raw (not read),TotalAddGTime,BTS (not read),outcome-like,Extra gate time after a gate return.
+BTS raw (not read),LongestAddGTime,BTS (not read),outcome-like,Extra gate time after a gate return.
+BTS raw (not read),DivAirportLandings,BTS (not read),outcome-like,"Diversion detail. BTS gives no time for it, so it can never be shown to be known by T."
+Cleaned flights,flight_id,clean_bts,known-in-advance,Row identifier (meta column). Never a feature.
+Cleaned flights,fl_date,BTS FlightDate,known-in-advance,"BTS scheduled date. A 2400 departure keeps the previous day here, so 'today' uses the origin-local date of sched_dep_utc instead."
+Cleaned flights,carrier,BTS Reporting_Airline,known-in-advance,Operating carrier from the schedule.
+Cleaned flights,tail,BTS Tail_Number,known-in-advance,Normalised tail (N-prefixed). NaN when missing or invalid. Same-day swap caveat as Tail_Number.
+Cleaned flights,flight_num,BTS Flight_Number_Reporting_Airline,known-in-advance,Scheduled flight number.
+Cleaned flights,origin,BTS Origin,known-in-advance,Scheduled origin.
+Cleaned flights,dest,BTS Dest,known-in-advance,Scheduled destination.
+Cleaned flights,distance,BTS Distance,known-in-advance,Route distance.
+Cleaned flights,crs_elapsed_min,BTS CRSElapsedTime,known-in-advance,Scheduled block minutes.
+Cleaned flights,sched_dep_utc,"FlightDate + CRSDepTime, origin tz",known-in-advance,Scheduled departure in UTC. T is defined from it (T = sched_dep_utc - h).
+Cleaned flights,sched_arr_utc,sched_dep_utc + CRSElapsedTime,known-in-advance,Scheduled arrival in UTC.
+Cleaned flights,actual_dep_utc,sched_dep_utc + DepDelay,outcome-like,This flight's actual departure. For other flights it is the event time that gates observed-by-T features.
+Cleaned flights,actual_arr_utc,sched_arr_utc + ArrDelay,outcome-like,This flight's actual arrival (NaT if diverted). For other flights it is an event time.
+Cleaned flights,dep_delay_min,BTS DepDelay,outcome-like,"This flight's own outcome. It is the label (or derived from it), known only after departure."
+Cleaned flights,arr_delay_min,BTS ArrDelay,outcome-like,This flight's arrival delay. Never a feature for this flight. Other flights' values enter features only through an actual time <= T.
+Cleaned flights,diverted,BTS Diverted,outcome-like,"BTS gives no time for it, so it can never be shown to be known by T. Builders must not read it for any flight."
+Cleaned flights,late,dep_delay_min >= 15,outcome-like,The label.
+Weather (clean_asos),iata,IEM station -> airport,static,"Station-to-airport mapping, reference data."
+Weather (clean_asos),obs_utc,IEM ASOS valid time,observed-by-T,Observation time: the as-of time of every weather value.
+Weather (clean_asos),temp_f,IEM ASOS,observed-by-T,Reported in a METAR. Observed-by-T only when obs_utc <= T (and <= 3 h old).
+Weather (clean_asos),wind_kt,IEM ASOS,observed-by-T,Reported in a METAR. Observed-by-T only when obs_utc <= T (and <= 3 h old).
+Weather (clean_asos),gust_kt,IEM ASOS,observed-by-T,Reported in a METAR. Observed-by-T only when obs_utc <= T (and <= 3 h old).
+Weather (clean_asos),vis_mi,IEM ASOS,observed-by-T,Reported in a METAR. Observed-by-T only when obs_utc <= T (and <= 3 h old).
+Weather (clean_asos),ceiling_ft,IEM ASOS,observed-by-T,Reported in a METAR. Observed-by-T only when obs_utc <= T (and <= 3 h old).
+Weather (clean_asos),precip_in,IEM ASOS,observed-by-T,Reported in a METAR. Observed-by-T only when obs_utc <= T (and <= 3 h old).
+Weather (clean_asos),wx_ts,IEM ASOS,observed-by-T,Reported in a METAR. Observed-by-T only when obs_utc <= T (and <= 3 h old).
+Weather (clean_asos),wx_snow,IEM ASOS,observed-by-T,Reported in a METAR. Observed-by-T only when obs_utc <= T (and <= 3 h old).
+Weather (clean_asos),wx_fog,IEM ASOS,observed-by-T,Reported in a METAR. Observed-by-T only when obs_utc <= T (and <= 3 h old).
+Weather (clean_asos),wx_rain,IEM ASOS,observed-by-T,Reported in a METAR. Observed-by-T only when obs_utc <= T (and <= 3 h old).
+Airports reference,iata,OurAirports + timezonefinder,static,"Airport code, reference data."
+Airports reference,lat,OurAirports + timezonefinder,static,"Airport location, reference data."
+Airports reference,lon,OurAirports + timezonefinder,static,"Airport location, reference data."
+Airports reference,tz,OurAirports + timezonefinder,static,IANA time zone used to convert local schedule times to UTC.
