@@ -14,6 +14,15 @@ mechanically, and two independent checks do that:
    a sample of targets it scrambles every outcome that happens after that target's T, rebuilds,
    and asserts that target's features (and as-of stamps) did not change. If a builder reads
    anything from the future, the scrambled values reach the output and the check fails.
+   Each sample always includes the awkward cases (NaN tail, first leg of the day, after-
+   midnight local departures, DST-day legs) on top of the random targets.
+
+**Undated outcomes** (``UNDATED_OUTCOMES``: ``diverted``, ``cancelled``). BTS gives no time for
+a diversion or a cancellation, so we can never say it was known by T. Builders must not read
+these columns for any flight. A cancelled leg is simply one that has not departed by T, which
+``actual_dep_utc`` (NaT) already says. The corruption check scrambles these flags on *every*
+row, whatever the time, so a builder that reads them is flagged. The column audit lists them
+as outcome-like as a second line of defence.
 
 Builders follow the shared contract ``build(targets, events, T) -> DataFrame`` aligned to
 ``targets.index``. ``events`` is the flights table or the weather table, and ``outcomes`` says
@@ -24,6 +33,7 @@ never be fed to a model by mistake. ``build_features`` checks them, then drops t
 """
 from __future__ import annotations
 
+import warnings
 from collections.abc import Callable, Hashable, Mapping, Sequence
 
 import numpy as np
@@ -36,12 +46,12 @@ ASOF_PREFIX = "asof__"
 KNOWN_IN_ADVANCE = pd.Timestamp("1970-01-01", tz="UTC")
 
 # Which outcome columns become known at which event time, in the cleaned flights table.
-# ``diverted`` has no timestamp in BTS, so it cannot be dated to T. Builders must not read it
-# (the column audit marks it outcome-like).
 FLIGHT_OUTCOMES: dict[str, list[str]] = {
     "actual_dep_utc": ["actual_dep_utc", "dep_delay_min", "late"],
     "actual_arr_utc": ["actual_arr_utc", "arr_delay_min"],
 }
+# Outcomes with no timestamp in BTS: never known by T, so builders must not read them at all.
+UNDATED_OUTCOMES: tuple[str, ...] = ("diverted", "cancelled")
 # A METAR is known at its observation time, with everything it reports.
 WEATHER_OUTCOMES: dict[str, list[str]] = {
     "obs_utc": ["obs_utc", "temp_f", "wind_kt", "gust_kt", "vis_mi", "ceiling_ft", "precip_in",
@@ -154,8 +164,11 @@ def corrupt_after(
     cutoff: pd.Timestamp | pd.Series,
     outcomes: Mapping[str, Sequence[str]],
     seed: int = 0,
+    undated: Sequence[str] = UNDATED_OUTCOMES,
 ) -> pd.DataFrame:
     """Copy of ``events`` with every outcome that happens strictly after ``cutoff`` scrambled.
+
+    The ``undated`` columns (no event time exists) are scrambled on every row.
 
     ``cutoff`` is one timestamp, or a Series aligned to ``events`` (each row's own T). Events at
     exactly the cutoff are kept, because the rule is "happened at or before T". A NaT event time
@@ -175,7 +188,64 @@ def corrupt_after(
         for col in cols:
             if col in events:
                 out.loc[future, col] = _scramble(events.loc[future, col], cutoff[future], rng)
+    for col in undated:
+        if col in events:
+            out[col] = _scramble(events[col], cutoff, rng)
     return out
+
+
+def _local_departures(targets: pd.DataFrame, tz: Mapping[str, str]) -> pd.DataFrame:
+    """Origin-local date, hour and DST-day flag of each target's scheduled departure."""
+    out = pd.DataFrame(index=targets.index, columns=["date", "hour", "dst_day"], dtype=object)
+    zones = targets["origin"].map(tz)
+    for zone, idx in targets.groupby(zones, sort=False).groups.items():
+        local = targets.loc[idx, "sched_dep_utc"].dt.tz_convert(zone)
+        date = local.dt.tz_localize(None).dt.normalize()
+        days = pd.DatetimeIndex(date.unique())
+
+        def offset(d):  # local wall clock minus UTC at local midnight
+            return d - d.tz_localize(zone).tz_convert("UTC").tz_localize(None)
+
+        changes = pd.Series(offset(days) != offset(days + pd.Timedelta(days=1)), index=days)
+        out.loc[idx, "date"] = date
+        out.loc[idx, "hour"] = local.dt.hour
+        out.loc[idx, "dst_day"] = date.map(changes)
+    return out
+
+
+def edge_case_sample(
+    targets: pd.DataFrame,
+    tz: Mapping[str, str] | None,
+    per_stratum: int = 3,
+    seed: int = 0,
+) -> dict[str, list[Hashable]]:
+    """Up to ``per_stratum`` target indices from each awkward case a random sample can miss.
+
+    Strata: ``nan_tail``; ``first_leg_of_day`` (the tail's first scheduled departure of the
+    origin-local day, among ``targets``); ``after_midnight_local`` (00:00-03:59 local);
+    ``dst_day`` (local date on which the origin's UTC offset changes). The local strata need
+    ``tz`` (origin IATA -> IANA zone). Without it they are skipped with a warning.
+    """
+    rng = np.random.default_rng(seed)
+    strata: dict[str, pd.Index] = {}
+    if "tail" in targets:
+        strata["nan_tail"] = targets.index[targets["tail"].isna().to_numpy()]
+    local_strata = ["first_leg_of_day", "after_midnight_local", "dst_day"]
+    if tz is None or "origin" not in targets:
+        warnings.warn(f"no time zones given, so edge strata {local_strata} are not sampled",
+                      UserWarning, stacklevel=2)
+    else:
+        local = _local_departures(targets, tz).dropna()
+        strata["after_midnight_local"] = local.index[(local["hour"] < 4).to_numpy(dtype=bool)]
+        strata["dst_day"] = local.index[local["dst_day"].to_numpy(dtype=bool)]
+        with_tail = targets.loc[local.index].dropna(subset=["tail"])
+        keys = [with_tail["tail"], local.loc[with_tail.index, "date"]]
+        firsts = with_tail.groupby(keys, sort=False)["sched_dep_utc"].idxmin()
+        strata["first_leg_of_day"] = pd.Index(firsts.to_numpy())
+    return {
+        name: sorted(rng.choice(idx.to_numpy(), size=min(per_stratum, len(idx)), replace=False).tolist())
+        for name, idx in strata.items()
+    }
 
 
 def _same(a, b, rtol: float) -> bool:
@@ -197,14 +267,22 @@ def find_future_dependence(
     sample: int | Sequence[Hashable] | None = 50,
     seed: int = 0,
     rtol: float = 1e-9,
+    tz: Mapping[str, str] | None = None,
+    per_stratum: int = 3,
 ) -> list[tuple[Hashable, str]]:
     """``(target index, column)`` pairs whose value changes when the future is scrambled.
 
     For each checked target i: scramble every event outcome after T_i, and every target's own
     outcomes after that target's own T (a builder must never read the flight it predicts).
-    Then rebuild the whole table and compare row i with the clean build. ``sample`` is a number
-    of targets drawn with ``seed``, an explicit list of target indices, or ``None`` for all
-    targets (one rebuild per target, so slow on big tables).
+    Then rebuild the whole table and compare row i with the clean build.
+
+    ``sample`` is a number of random targets drawn with ``seed``, an explicit list of target
+    indices, or ``None`` for all targets. Unless it is ``None``, ``edge_case_sample`` (with
+    ``tz`` and ``per_stratum``) is always added, so the awkward cases are checked every run.
+
+    Cost: one full rebuild per checked target. On the real data (~10M flights), run the
+    end-to-end test on a subset (a few days of flights as events, a few hundred targets),
+    not on the whole table.
     """
     T = _aligned_T(T, targets.index)
     clean = build(targets, events, T)
@@ -213,6 +291,10 @@ def find_future_dependence(
         chosen = list(rng.choice(targets.index.to_numpy(), size=min(sample, len(targets)), replace=False))
     else:
         chosen = list(targets.index if sample is None else sample)
+    if sample is not None:
+        for idx in edge_case_sample(targets, tz, per_stratum, seed).values():
+            chosen += idx
+        chosen = list(dict.fromkeys(chosen))  # drop duplicates, keep order
     bad_targets = corrupt_after(targets, T, outcomes, seed=seed)
 
     problems = []
@@ -233,9 +315,16 @@ def assert_no_future_dependence(
     outcomes: Mapping[str, Sequence[str]] = FLIGHT_OUTCOMES,
     sample: int | Sequence[Hashable] | None = 50,
     seed: int = 0,
+    tz: Mapping[str, str] | None = None,
+    per_stratum: int = 3,
 ) -> None:
-    """Raise :class:`LeakError` if any checked feature depends on an event after its T."""
-    problems = find_future_dependence(build, targets, events, T, outcomes, sample, seed)
+    """Raise :class:`LeakError` if any checked feature depends on an event after its T.
+
+    Arguments as in :func:`find_future_dependence`. On real data, pass a subset (it rebuilds
+    once per checked target).
+    """
+    problems = find_future_dependence(build, targets, events, T, outcomes, sample, seed,
+                                      tz=tz, per_stratum=per_stratum)
     if problems:
         by_col = pd.DataFrame(problems, columns=["index", "column"]).groupby("column")["index"]
         summary = by_col.agg(n_rows="count", example_index="first").reset_index()
