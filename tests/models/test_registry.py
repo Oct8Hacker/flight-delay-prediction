@@ -1,0 +1,25 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from flightdelay.models.registry import build_model
+
+
+@pytest.fixture
+def features():
+    rng = np.random.default_rng(42)
+    return pd.DataFrame({
+        "g1_origin": np.repeat(["ATL", "ORD"], 120),
+        "g2_rate_carrier_origin_hour": rng.random(240),
+        "g1_distance": rng.normal(600, 100, 240),
+    })
+
+
+def test_baseline_probabilities(features):
+    y = np.arange(len(features)) % 3 == 0
+    hist = build_model("hist_rate", {}, 0).fit(features, y)
+    X = features.iloc[:3].copy()
+    X.iloc[0, 1] = np.nan
+    np.testing.assert_allclose(hist.predict_proba(X)[:, 1], [y.mean(), *X.iloc[1:, 1]])
+    majority = build_model("majority", {}, 0).fit(features, y)
+    assert np.all(majority.predict(X) == 0)
