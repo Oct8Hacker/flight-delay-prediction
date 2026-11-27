@@ -11,9 +11,11 @@ BTS raw (read),DepDelay,BTS,outcome-like,Minutes late at departure: the source o
 BTS raw (read),CRSArrTime,BTS,known-in-advance,Scheduled local arrival time.
 BTS raw (read),ArrDelay,BTS,outcome-like,"Minutes late at arrival, known only after this flight lands. Never a feature for this flight. Other flights' values enter features only through an actual time <= T."
 BTS raw (read),CRSElapsedTime,BTS,known-in-advance,Scheduled block time in minutes.
-BTS raw (read),Cancelled,BTS,outcome-like,"Cancellation flag. BTS gives no time for it, so it can never be shown to be known by T. A cancelled leg counts as 'not departed by T'."
-BTS raw (read),Diverted,BTS,outcome-like,"Diversion flag. BTS gives no time for it, so it can never be shown to be known by T. A diverted leg counts as 'departed, not arrived'."
+BTS raw (read),Cancelled,BTS,outcome-like,"Cancellation flag. BTS gives no time for it, so it can never be shown to be known by T. Builders never read it. A cancelled leg has departed by T only if BTS recorded a departure (pushback before the cancellation) at or before T."
+BTS raw (read),Diverted,BTS,outcome-like,"Diversion flag. BTS gives no time for it, so it can never be shown to be known by T. Builders never read it. A diverted leg has arrived by T only if it reached its scheduled destination (DivArrDelay) at or before T."
 BTS raw (read),Distance,BTS,known-in-advance,"Distance between the airports in miles, fixed by the route."
+"BTS raw (diversion, schedule only)",DivReachedDest,BTS,outcome-like,"Whether a diverted flight reached its scheduled destination. Used only to decide whether the schedule's actual_arr_utc exists. BTS gives no time for it, so it can never be shown to be known by T."
+"BTS raw (diversion, schedule only)",DivArrDelay,BTS,outcome-like,Arrival delay at the scheduled destination for a diverted flight that reached it. Enters the schedule as actual_arr_utc. Never a feature for this flight. Other flights' values enter features only through an actual time <= T.
 BTS raw (not read),DepTimeBlk,BTS (not read),known-in-advance,Scheduled departure hour block. Redundant with CRSDepTime.
 BTS raw (not read),ArrTimeBlk,BTS (not read),known-in-advance,Scheduled arrival hour block. Redundant with CRSArrTime.
 BTS raw (not read),DepDelayMinutes,BTS (not read),outcome-like,DepDelay floored at 0: this flight's outcome.
@@ -39,10 +41,10 @@ BTS raw (not read),FirstDepTime,BTS (not read),outcome-like,First gate departure
 BTS raw (not read),TotalAddGTime,BTS (not read),outcome-like,Extra gate time after a gate return.
 BTS raw (not read),LongestAddGTime,BTS (not read),outcome-like,Extra gate time after a gate return.
 BTS raw (not read),DivAirportLandings,BTS (not read),outcome-like,"Diversion detail. BTS gives no time for it, so it can never be shown to be known by T."
-Cleaned flights,flight_id,clean_bts,known-in-advance,Row identifier (meta column). Never a feature.
+Cleaned flights,flight_id,clean_bts,known-in-advance,"BTS source-row position in the chronologically ordered archives, shared with the raw schedule, so cleaned IDs have gaps. Meta column. Never a feature."
 Cleaned flights,fl_date,BTS FlightDate,known-in-advance,"BTS scheduled date. A 2400 departure keeps the previous day here, so 'today' uses the origin-local date of sched_dep_utc instead."
 Cleaned flights,carrier,BTS Reporting_Airline,known-in-advance,Operating carrier from the schedule.
-Cleaned flights,tail,BTS Tail_Number,known-in-advance,Normalised tail (N-prefixed). NaN when missing or invalid. Same planned-vs-flown limitation as Tail_Number.
+Cleaned flights,tail,BTS Tail_Number,known-in-advance,"Tail from clean.normalize_tail_numbers: the N prefix is restored for tails like Allegiant's 323NV, and only empty values become NaN. Same planned-vs-flown limitation as Tail_Number."
 Cleaned flights,flight_num,BTS Flight_Number_Reporting_Airline,known-in-advance,Scheduled flight number.
 Cleaned flights,origin,BTS Origin,known-in-advance,Scheduled origin.
 Cleaned flights,dest,BTS Dest,known-in-advance,Scheduled destination.
@@ -56,6 +58,19 @@ Cleaned flights,dep_delay_min,BTS DepDelay,outcome-like,"This flight's own outco
 Cleaned flights,arr_delay_min,BTS ArrDelay,outcome-like,This flight's arrival delay. Never a feature for this flight. Other flights' values enter features only through an actual time <= T.
 Cleaned flights,diverted,BTS Diverted,outcome-like,"BTS gives no time for it, so it can never be shown to be known by T. Builders must not read it for any flight."
 Cleaned flights,late,dep_delay_min >= 15,outcome-like,The label.
+Raw schedule,flight_id,clean_bts,known-in-advance,"BTS source-row position in the chronologically ordered archives, shared with the raw schedule, so cleaned IDs have gaps. Meta column. Never a feature."
+Raw schedule,fl_date,BTS FlightDate,known-in-advance,"BTS scheduled date. A 2400 departure keeps the previous day here, so 'today' uses the origin-local date of sched_dep_utc instead."
+Raw schedule,carrier,BTS Reporting_Airline,known-in-advance,Operating carrier from the schedule.
+Raw schedule,tail,BTS Tail_Number,known-in-advance,"Tail from clean.normalize_tail_numbers: the N prefix is restored for tails like Allegiant's 323NV, and only empty values become NaN. Same planned-vs-flown limitation as Tail_Number."
+Raw schedule,flight_num,BTS Flight_Number_Reporting_Airline,known-in-advance,Scheduled flight number.
+Raw schedule,origin,BTS Origin,known-in-advance,Scheduled origin.
+Raw schedule,dest,BTS Dest,known-in-advance,Scheduled destination.
+Raw schedule,sched_dep_utc,"FlightDate + CRSDepTime, origin tz",known-in-advance,Scheduled departure in UTC. T is defined from it (T = sched_dep_utc - h).
+Raw schedule,sched_arr_utc,sched_dep_utc + CRSElapsedTime,known-in-advance,Scheduled arrival in UTC.
+Raw schedule,actual_dep_utc,sched_dep_utc + DepDelay,outcome-like,"Actual departure whenever BTS records one, also for a flight cancelled after pushback. An event time: other flights' values enter features only when it is <= T."
+Raw schedule,actual_arr_utc,sched_arr_utc + ArrDelay (or DivArrDelay),outcome-like,"Actual arrival, also for a diverted leg that reached its scheduled destination. NaT otherwise. An event time: used only when it is <= T."
+Raw schedule,cancelled,BTS Cancelled,outcome-like,"BTS gives no time for it, so it can never be shown to be known by T. Kept so every scheduled leg is visible. Builders must not read it."
+Raw schedule,diverted,BTS Diverted,outcome-like,"BTS gives no time for it, so it can never be shown to be known by T. Builders must not read it for any flight."
 Weather (clean_asos),iata,IEM station -> airport,static,"Station-to-airport mapping, reference data."
 Weather (clean_asos),obs_utc,IEM ASOS valid time,observed-by-T,Observation time: the as-of time of every weather value.
 Weather (clean_asos),temp_f,IEM ASOS,observed-by-T,Reported in a METAR. Observed-by-T only when obs_utc <= T (and <= 3 h old).
@@ -75,10 +90,10 @@ Airports reference,tz,OurAirports + timezonefinder,static,IANA time zone used to
 G5 Rotation,g5_has_prev_leg,BTS schedule: same tail's legs,known-in-advance,"Previous leg = same tail's latest scheduled departure before this one, within 18 h."
 G5 Rotation,g5_sched_turn_min,BTS schedule: same tail's legs,known-in-advance,Scheduled turnaround: both times are from the schedule.
 G5 Rotation,g5_prev_same_station,BTS schedule: same tail's legs,known-in-advance,Whether the previous leg lands at this flight's origin. 0 means a leg is missing between them.
-G5 Rotation,g5_prev_departed_by_T,BTS actual times of the same tail's earlier legs,observed-by-T,Previous leg's actual departure <= T.
+G5 Rotation,g5_prev_departed_by_T,BTS actual times of the same tail's earlier legs,observed-by-T,"Previous leg's actual departure <= T, also for a leg cancelled after pushback."
 G5 Rotation,g5_prev_dep_delay,BTS actual times of the same tail's earlier legs,observed-by-T,Shown only if the previous leg departed by T.
 G5 Rotation,g5_prev_min_delay_by_T,BTS actual times of the same tail's earlier legs,observed-by-T,"Its delay if departed by T, else the lower bound max(0, T - scheduled departure)."
-G5 Rotation,g5_prev_arrived_by_T,BTS actual times of the same tail's earlier legs,observed-by-T,Previous leg's actual arrival <= T. Diverted = never.
+G5 Rotation,g5_prev_arrived_by_T,BTS actual times of the same tail's earlier legs,observed-by-T,Previous leg's actual arrival <= T. A diverted leg arrives only if it reached its scheduled destination (BTS DivArrDelay).
 G5 Rotation,g5_prev_arr_delay,BTS actual times of the same tail's earlier legs,observed-by-T,Shown only if the previous leg arrived by T.
 G5 Rotation,g5_inbound_slack_min,BTS actual times of the same tail's earlier legs,observed-by-T,Scheduled departure minus the earliest inbound arrival consistent with what is known at T.
 G5 Rotation,g5_known_late_inbound,BTS actual times of the same tail's earlier legs,observed-by-T,Slack < 0: by T it is certain the aircraft cannot be in by scheduled departure.

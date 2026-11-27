@@ -20,9 +20,16 @@ Types: **known-in-advance** (published schedule/calendar), **observed-by-T** (an
 | `CRSArrTime` | known-in-advance | Scheduled local arrival time. | BTS |
 | `ArrDelay` | outcome-like | Minutes late at arrival, known only after this flight lands. Never a feature for this flight. Other flights' values enter features only through an actual time <= T. | BTS |
 | `CRSElapsedTime` | known-in-advance | Scheduled block time in minutes. | BTS |
-| `Cancelled` | outcome-like | Cancellation flag. BTS gives no time for it, so it can never be shown to be known by T. A cancelled leg counts as 'not departed by T'. | BTS |
-| `Diverted` | outcome-like | Diversion flag. BTS gives no time for it, so it can never be shown to be known by T. A diverted leg counts as 'departed, not arrived'. | BTS |
+| `Cancelled` | outcome-like | Cancellation flag. BTS gives no time for it, so it can never be shown to be known by T. Builders never read it. A cancelled leg has departed by T only if BTS recorded a departure (pushback before the cancellation) at or before T. | BTS |
+| `Diverted` | outcome-like | Diversion flag. BTS gives no time for it, so it can never be shown to be known by T. Builders never read it. A diverted leg has arrived by T only if it reached its scheduled destination (DivArrDelay) at or before T. | BTS |
 | `Distance` | known-in-advance | Distance between the airports in miles, fixed by the route. | BTS |
+
+## BTS raw (diversion, schedule only)
+
+| column | type | justification | source |
+|---|---|---|---|
+| `DivReachedDest` | outcome-like | Whether a diverted flight reached its scheduled destination. Used only to decide whether the schedule's actual_arr_utc exists. BTS gives no time for it, so it can never be shown to be known by T. | BTS |
+| `DivArrDelay` | outcome-like | Arrival delay at the scheduled destination for a diverted flight that reached it. Enters the schedule as actual_arr_utc. Never a feature for this flight. Other flights' values enter features only through an actual time <= T. | BTS |
 
 ## BTS raw (not read)
 
@@ -58,10 +65,10 @@ Types: **known-in-advance** (published schedule/calendar), **observed-by-T** (an
 
 | column | type | justification | source |
 |---|---|---|---|
-| `flight_id` | known-in-advance | Row identifier (meta column). Never a feature. | clean_bts |
+| `flight_id` | known-in-advance | BTS source-row position in the chronologically ordered archives, shared with the raw schedule, so cleaned IDs have gaps. Meta column. Never a feature. | clean_bts |
 | `fl_date` | known-in-advance | BTS scheduled date. A 2400 departure keeps the previous day here, so 'today' uses the origin-local date of sched_dep_utc instead. | BTS FlightDate |
 | `carrier` | known-in-advance | Operating carrier from the schedule. | BTS Reporting_Airline |
-| `tail` | known-in-advance | Normalised tail (N-prefixed). NaN when missing or invalid. Same planned-vs-flown limitation as Tail_Number. | BTS Tail_Number |
+| `tail` | known-in-advance | Tail from clean.normalize_tail_numbers: the N prefix is restored for tails like Allegiant's 323NV, and only empty values become NaN. Same planned-vs-flown limitation as Tail_Number. | BTS Tail_Number |
 | `flight_num` | known-in-advance | Scheduled flight number. | BTS Flight_Number_Reporting_Airline |
 | `origin` | known-in-advance | Scheduled origin. | BTS Origin |
 | `dest` | known-in-advance | Scheduled destination. | BTS Dest |
@@ -75,6 +82,24 @@ Types: **known-in-advance** (published schedule/calendar), **observed-by-T** (an
 | `arr_delay_min` | outcome-like | This flight's arrival delay. Never a feature for this flight. Other flights' values enter features only through an actual time <= T. | BTS ArrDelay |
 | `diverted` | outcome-like | BTS gives no time for it, so it can never be shown to be known by T. Builders must not read it for any flight. | BTS Diverted |
 | `late` | outcome-like | The label. | dep_delay_min >= 15 |
+
+## Raw schedule
+
+| column | type | justification | source |
+|---|---|---|---|
+| `flight_id` | known-in-advance | BTS source-row position in the chronologically ordered archives, shared with the raw schedule, so cleaned IDs have gaps. Meta column. Never a feature. | clean_bts |
+| `fl_date` | known-in-advance | BTS scheduled date. A 2400 departure keeps the previous day here, so 'today' uses the origin-local date of sched_dep_utc instead. | BTS FlightDate |
+| `carrier` | known-in-advance | Operating carrier from the schedule. | BTS Reporting_Airline |
+| `tail` | known-in-advance | Tail from clean.normalize_tail_numbers: the N prefix is restored for tails like Allegiant's 323NV, and only empty values become NaN. Same planned-vs-flown limitation as Tail_Number. | BTS Tail_Number |
+| `flight_num` | known-in-advance | Scheduled flight number. | BTS Flight_Number_Reporting_Airline |
+| `origin` | known-in-advance | Scheduled origin. | BTS Origin |
+| `dest` | known-in-advance | Scheduled destination. | BTS Dest |
+| `sched_dep_utc` | known-in-advance | Scheduled departure in UTC. T is defined from it (T = sched_dep_utc - h). | FlightDate + CRSDepTime, origin tz |
+| `sched_arr_utc` | known-in-advance | Scheduled arrival in UTC. | sched_dep_utc + CRSElapsedTime |
+| `actual_dep_utc` | outcome-like | Actual departure whenever BTS records one, also for a flight cancelled after pushback. An event time: other flights' values enter features only when it is <= T. | sched_dep_utc + DepDelay |
+| `actual_arr_utc` | outcome-like | Actual arrival, also for a diverted leg that reached its scheduled destination. NaT otherwise. An event time: used only when it is <= T. | sched_arr_utc + ArrDelay (or DivArrDelay) |
+| `cancelled` | outcome-like | BTS gives no time for it, so it can never be shown to be known by T. Kept so every scheduled leg is visible. Builders must not read it. | BTS Cancelled |
+| `diverted` | outcome-like | BTS gives no time for it, so it can never be shown to be known by T. Builders must not read it for any flight. | BTS Diverted |
 
 ## Weather (clean_asos)
 
@@ -125,10 +150,10 @@ _To be filled by the G4 owner: add `G4_AUDIT_ROWS` to `src/flightdelay/features/
 | `g5_has_prev_leg` | known-in-advance | Previous leg = same tail's latest scheduled departure before this one, within 18 h. | BTS schedule: same tail's legs |
 | `g5_sched_turn_min` | known-in-advance | Scheduled turnaround: both times are from the schedule. | BTS schedule: same tail's legs |
 | `g5_prev_same_station` | known-in-advance | Whether the previous leg lands at this flight's origin. 0 means a leg is missing between them. | BTS schedule: same tail's legs |
-| `g5_prev_departed_by_T` | observed-by-T | Previous leg's actual departure <= T. | BTS actual times of the same tail's earlier legs |
+| `g5_prev_departed_by_T` | observed-by-T | Previous leg's actual departure <= T, also for a leg cancelled after pushback. | BTS actual times of the same tail's earlier legs |
 | `g5_prev_dep_delay` | observed-by-T | Shown only if the previous leg departed by T. | BTS actual times of the same tail's earlier legs |
 | `g5_prev_min_delay_by_T` | observed-by-T | Its delay if departed by T, else the lower bound max(0, T - scheduled departure). | BTS actual times of the same tail's earlier legs |
-| `g5_prev_arrived_by_T` | observed-by-T | Previous leg's actual arrival <= T. Diverted = never. | BTS actual times of the same tail's earlier legs |
+| `g5_prev_arrived_by_T` | observed-by-T | Previous leg's actual arrival <= T. A diverted leg arrives only if it reached its scheduled destination (BTS DivArrDelay). | BTS actual times of the same tail's earlier legs |
 | `g5_prev_arr_delay` | observed-by-T | Shown only if the previous leg arrived by T. | BTS actual times of the same tail's earlier legs |
 | `g5_inbound_slack_min` | observed-by-T | Scheduled departure minus the earliest inbound arrival consistent with what is known at T. | BTS actual times of the same tail's earlier legs |
 | `g5_known_late_inbound` | observed-by-T | Slack < 0: by T it is certain the aircraft cannot be in by scheduled departure. | BTS actual times of the same tail's earlier legs |
