@@ -175,7 +175,7 @@ def test_asof_check_passes_honest_and_catches_unmasked_prev_leg(flights, hours):
 
 def test_corrupt_after_changes_only_future_outcomes(flights):
     cutoff = pd.Timestamp("2024-03-08 12:00", tz="UTC")
-    bad = corrupt_after(flights, cutoff, FLIGHT_OUTCOMES, seed=0)
+    bad = corrupt_after(flights, cutoff, FLIGHT_OUTCOMES, seed=0, rows_known_in_advance=True)
     assert bad.dtypes.equals(flights.dtypes)
     dep_future = flights["actual_dep_utc"] > cutoff
     arr_future = flights["actual_arr_utc"] > cutoff
@@ -195,7 +195,7 @@ def test_corrupt_after_changes_only_future_outcomes(flights):
 
 def test_corrupt_after_accepts_per_row_cutoff(flights):
     T = _T(flights, 1)
-    bad = corrupt_after(flights, T, FLIGHT_OUTCOMES, seed=0)
+    bad = corrupt_after(flights, T, FLIGHT_OUTCOMES, seed=0, rows_known_in_advance=True)
     # each flight's own departure is after its own T, so every own outcome is scrambled
     assert (bad["dep_delay_min"] != flights["dep_delay_min"]).all()
 
@@ -208,10 +208,23 @@ def test_corrupt_after_event_exactly_at_cutoff_is_kept(flights):
 
 @pytest.mark.parametrize("hours", [6, 1])
 def test_corruption_passes_honest_builders(flights, hours):
-    T = _T(flights, hours)
+    # the previous leg is chosen from the raw schedule, whose rows are known in advance
+    schedule = _with_cancellations(flights)
+    targets = schedule.loc[~schedule["cancelled"]]
+    T = _T(targets, hours)
     for build in (prev_delay_builder, prev_arr_builder):
-        assert_no_future_dependence(build, flights, flights, T, FLIGHT_OUTCOMES, sample=40, seed=hours,
-                                    tz=_AIRPORTS)
+        assert_no_future_dependence(build, targets, schedule, T, FLIGHT_OUTCOMES, sample=40, seed=hours,
+                                    tz=_AIRPORTS, rows_known_in_advance=True)
+
+
+@pytest.mark.parametrize("hours", [6, 1])
+def test_previous_leg_from_the_cleaned_table_fails(flights, hours):
+    # The cleaned table has no cancelled flights, and a flight that has not departed by T may
+    # still be cancelled. Choosing the previous leg there uses which rows exist after T.
+    T = _T(flights, hours)
+    with pytest.raises(LeakError, match="gx_prev_dep_delay"):
+        assert_no_future_dependence(prev_delay_builder, flights, flights, T, FLIGHT_OUTCOMES, sample=40,
+                                    seed=hours, tz=_AIRPORTS)
 
 
 def test_corruption_catches_unmasked_prev_leg(flights):
@@ -275,7 +288,8 @@ def _with_cancellations(flights):
 
 def test_undated_flags_are_scrambled_for_every_row(flights):
     sched = _with_cancellations(flights)
-    bad = corrupt_after(sched, pd.Timestamp("2030-01-01", tz="UTC"), FLIGHT_OUTCOMES, seed=0)
+    bad = corrupt_after(sched, pd.Timestamp("2030-01-01", tz="UTC"), FLIGHT_OUTCOMES, seed=0,
+                        rows_known_in_advance=True)
     assert (bad["cancelled"] != sched["cancelled"]).all()
     assert (bad["diverted"] != sched["diverted"]).all()
 
@@ -302,15 +316,102 @@ def test_corruption_flags_reading_cancelled_of_other_flights(flights):
     T = _T(targets, 1)
     with pytest.raises(LeakError, match="gx_prev_dep_delay"):
         assert_no_future_dependence(skip_cancelled_prev_builder, targets, sched, T, sample=40,
-                                    tz=_AIRPORTS)
+                                    tz=_AIRPORTS, rows_known_in_advance=True)
     # the honest builder, which keeps cancelled legs in the schedule, passes on the same data
-    assert_no_future_dependence(prev_delay_builder, targets, sched, T, sample=40, tz=_AIRPORTS)
+    assert_no_future_dependence(prev_delay_builder, targets, sched, T, sample=40, tz=_AIRPORTS,
+                                rows_known_in_advance=True)
 
 
 def test_corruption_flags_reading_diverted(flights):
     T = _T(flights, 1)
     with pytest.raises(LeakError, match="gx_prev_diverted"):
         assert_no_future_dependence(prev_diverted_builder, flights, flights, T, sample=40, tz=_AIRPORTS)
+
+
+# ---------------------------------------------------------------- which rows exist
+#
+# A cleaned-flights row exists only if the flight was not cancelled, which is known only once it
+# has departed. So the corruption check also drops cleaned rows that depart after T (or never)
+# and adds not-yet-departed ones. Rows of the raw schedule are known in advance and never change.
+
+
+def next_hour_count_builder(targets, events, T):
+    """Departures scheduled at the target's origin in the hour after T. The schedule is known in
+    advance, so the count is stamped as such, but it is honest only on the raw schedule."""
+    count = np.zeros(len(targets))
+    origin = targets["origin"].to_numpy()
+    T_ns = T.reindex(targets.index).dt.tz_convert("UTC").dt.tz_localize(None).to_numpy("datetime64[ns]")
+    for ap, grp in events.groupby("origin"):
+        sched = np.sort(grp["sched_dep_utc"].dt.tz_convert("UTC").dt.tz_localize(None).to_numpy("datetime64[ns]"))
+        m = origin == ap
+        hi = np.searchsorted(sched, T_ns[m] + np.timedelta64(1, "h"), side="right")
+        count[m] = hi - np.searchsorted(sched, T_ns[m], side="right")
+    out = pd.DataFrame({"gx_sched_next1h": count}, index=targets.index)
+    out[asof_col("gx_sched_next1h")] = known_in_advance(targets.index)
+    return out
+
+
+@pytest.mark.parametrize("hours", [6, 1])
+def test_next_hour_count_from_the_cleaned_table_fails(flights, hours):
+    T = _T(flights, hours)
+    assert_asof_before_T(next_hour_count_builder(flights, flights, T), T)  # its stamps look fine
+    with pytest.raises(LeakError, match="gx_sched_next1h"):
+        assert_no_future_dependence(next_hour_count_builder, flights, flights, T, sample=40, seed=hours,
+                                    tz=_AIRPORTS)
+
+
+@pytest.mark.parametrize("hours", [6, 1])
+def test_next_hour_count_from_the_raw_schedule_passes(flights, hours):
+    schedule = _with_cancellations(flights)
+    targets = schedule.loc[~schedule["cancelled"]]
+    T = _T(targets, hours)
+    assert_no_future_dependence(next_hour_count_builder, targets, schedule, T, sample=40, seed=hours,
+                                tz=_AIRPORTS, rows_known_in_advance=True)
+
+
+def test_corrupt_after_varies_cleaned_rows_that_depart_after_the_cutoff(flights):
+    cutoff = pd.Timestamp("2024-03-08 12:00", tz="UTC")
+    bad = corrupt_after(flights, cutoff, FLIGHT_OUTCOMES, seed=0)
+    assert bad.dtypes.equals(flights.dtypes)
+    departed = flights["actual_dep_utc"] <= cutoff
+    # every row that departed by the cutoff is still there, apart from the undated flags unchanged
+    dated = [c for c in flights.columns if c not in UNDATED_OUTCOMES]
+    kept = bad.index.isin(flights.index)
+    assert flights.index[departed].isin(bad.index).all()
+    still = flights.index[departed & ~(flights["actual_arr_utc"] > cutoff)]
+    pd.testing.assert_frame_equal(bad.loc[still, dated], flights.loc[still, dated])
+    # some rows departing after the cutoff are dropped
+    dropped = flights.index[~flights.index.isin(bad.index)]
+    assert len(dropped) and (flights.loc[dropped, "actual_dep_utc"] > cutoff).all()
+    # synthetic rows are added: not yet departed, scheduled after the cutoff, with new ids
+    added = bad.loc[~kept]
+    assert len(added) == len(dropped)
+    assert (added["sched_dep_utc"] > cutoff).all() and (added["actual_dep_utc"] > cutoff).all()
+    assert not added["flight_id"].isin(flights["flight_id"]).any()
+    assert bad["flight_id"].is_unique and bad.index.is_unique
+
+
+def test_corrupt_after_never_varies_rows_known_in_advance(flights):
+    schedule = _with_cancellations(flights)
+    bad = corrupt_after(schedule, pd.Timestamp("2024-03-08 12:00", tz="UTC"), FLIGHT_OUTCOMES, seed=0,
+                        rows_known_in_advance=True)
+    assert bad.index.equals(schedule.index)
+    sched_cols = ["flight_id", "tail", "origin", "dest", "sched_dep_utc", "sched_arr_utc"]
+    pd.testing.assert_frame_equal(bad[sched_cols], schedule[sched_cols])
+
+
+def test_targets_rows_are_never_varied(flights):
+    seen = []
+
+    def spy(targets, events, T):
+        seen.append(targets.index)
+        return next_hour_count_builder(targets, events, T)
+
+    schedule = _with_cancellations(flights)
+    targets = schedule.loc[~schedule["cancelled"]]
+    find_future_dependence(spy, targets, schedule, _T(targets, 1), sample=3, tz=_AIRPORTS,
+                           rows_known_in_advance=True)
+    assert all(idx.equals(targets.index) for idx in seen)
 
 
 # ---------------------------------------------------------------- stratified edge cases

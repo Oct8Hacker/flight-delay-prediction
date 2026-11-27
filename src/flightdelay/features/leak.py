@@ -24,6 +24,17 @@ these columns for any flight. A cancelled leg is simply one that has not departe
 row, whatever the time, so a builder that reads them is flagged. The column audit lists them
 as outcome-like as a second line of defence.
 
+**Which rows exist** is information too. The cleaned flights table has no cancelled flights,
+and a flight that has not departed by T may still be cancelled, so whether its cleaned row
+exists is not known at T. The corruption check therefore also varies the *rows* of the cleaned
+table: it randomly drops rows whose actual departure is after T (or missing) and adds
+synthetic not-yet-departed rows scheduled after T. A builder that counts or chooses rows there
+(departures scheduled in the next hour, the aircraft's previous scheduled leg) changes and is
+flagged. **Row counts and leg choices over flights must come from the raw schedule**, which
+keeps cancelled flights and whose rows are known in advance. When the events table is the raw
+schedule, pass ``rows_known_in_advance=True``: its rows are never dropped or added. The targets'
+own rows are never varied either.
+
 Builders follow the shared contract ``build(targets, events, T) -> DataFrame`` aligned to
 ``targets.index``. ``events`` is the flights table or the weather table, and ``outcomes`` says
 which columns become known at which event timestamp (``FLIGHT_OUTCOMES``, ``WEATHER_OUTCOMES``).
@@ -57,6 +68,9 @@ WEATHER_OUTCOMES: dict[str, list[str]] = {
     "obs_utc": ["obs_utc", "temp_f", "wind_kt", "gust_kt", "vis_mi", "ceiling_ft", "precip_in",
                 "wx_ts", "wx_snow", "wx_fog", "wx_rain"],
 }
+
+# A cleaned-flights row exists only if the flight departed, so it is known at this time.
+ROW_TIME = "actual_dep_utc"
 
 Builder = Callable[[pd.DataFrame, pd.DataFrame, pd.Series], pd.DataFrame]
 
@@ -159,16 +173,60 @@ def _scramble(values: pd.Series, cutoff: pd.Series, rng: np.random.Generator) ->
     return pd.Series(new, index=values.index).astype(values.dtype)
 
 
+def _new_labels(index: pd.Index, n: int) -> pd.Index:
+    if pd.api.types.is_integer_dtype(index.dtype):
+        start = int(index.max()) + 1 if len(index) else 0
+        return pd.RangeIndex(start, start + n)
+    return pd.Index([f"__synthetic_{k}" for k in range(n)])
+
+
+def _vary_rows(events: pd.DataFrame, cutoff: pd.Series, rng: np.random.Generator
+               ) -> tuple[pd.DataFrame, pd.Series]:
+    """Drop about half the rows whose existence is unknown at the cutoff (``ROW_TIME`` after it,
+    or missing) and add as many synthetic not-yet-departed rows scheduled after the cutoff."""
+    unknown = ~(events[ROW_TIME] <= cutoff).fillna(False).to_numpy(dtype=bool)
+    drop = unknown & (rng.random(len(events)) < 0.5)
+    pool = np.flatnonzero(unknown & (events["sched_dep_utc"] > cutoff).fillna(False).to_numpy(dtype=bool))
+    kept, kept_cutoff = events.loc[~drop], cutoff.loc[~drop]
+    n_add = int(drop.sum())
+    if not n_add or not len(pool):
+        return kept, kept_cutoff
+    src = rng.choice(pool, size=n_add, replace=True)
+    added = events.iloc[src].copy()
+    added_cutoff = cutoff.iloc[src].copy()
+    # move every timestamp of the copy by the same jitter, then keep it scheduled after the cutoff
+    shift = pd.Series(pd.to_timedelta(rng.integers(-30, 31, n_add), unit="min"), index=added.index)
+    need = added_cutoff - added["sched_dep_utc"] + pd.Timedelta(minutes=1)
+    shift = shift.where(shift >= need, need)
+    for c in [c for c in added.columns if isinstance(added[c].dtype, pd.DatetimeTZDtype)]:
+        added[c] = added[c] + shift
+    if "flight_id" in added:
+        start = int(events["flight_id"].max()) + 1
+        added["flight_id"] = np.arange(start, start + n_add).astype(events["flight_id"].dtype)
+    labels = _new_labels(events.index, n_add)
+    added.index, added_cutoff.index = labels, labels
+    return pd.concat([kept, added]), pd.concat([kept_cutoff, added_cutoff])
+
+
 def corrupt_after(
     events: pd.DataFrame,
     cutoff: pd.Timestamp | pd.Series,
     outcomes: Mapping[str, Sequence[str]],
     seed: int = 0,
     undated: Sequence[str] = UNDATED_OUTCOMES,
+    *,
+    rows_known_in_advance: bool = False,
 ) -> pd.DataFrame:
     """Copy of ``events`` with every outcome that happens strictly after ``cutoff`` scrambled.
 
     The ``undated`` columns (no event time exists) are scrambled on every row.
+
+    Rows: unless ``rows_known_in_advance`` (the raw schedule, or the targets themselves), a
+    table with ``actual_dep_utc`` and ``sched_dep_utc`` is treated as the cleaned flights table,
+    whose rows exist only for flights that departed. About half its rows that depart after the
+    cutoff (or never) are dropped, and as many synthetic not-yet-departed rows scheduled after
+    the cutoff are added (copies of such rows, jittered, with new ``flight_id`` and index).
+    Tables without those columns (weather) keep their rows.
 
     ``cutoff`` is one timestamp, or a Series aligned to ``events`` (each row's own T). Events at
     exactly the cutoff are kept, because the rule is "happened at or before T". A NaT event time
@@ -176,9 +234,11 @@ def corrupt_after(
     to scramble.
     """
     rng = np.random.default_rng(seed)
-    out = events.copy()
     if not isinstance(cutoff, pd.Series):
         cutoff = pd.Series(cutoff, index=events.index, dtype="datetime64[ns, UTC]")
+    if not rows_known_in_advance and {ROW_TIME, "sched_dep_utc"} <= set(events.columns):
+        events, cutoff = _vary_rows(events, cutoff, rng)
+    out = events.copy()
     for ts_col, cols in outcomes.items():
         if ts_col not in events:
             continue
@@ -269,6 +329,7 @@ def find_future_dependence(
     rtol: float = 1e-9,
     tz: Mapping[str, str] | None = None,
     per_stratum: int = 3,
+    rows_known_in_advance: bool = False,
 ) -> list[tuple[Hashable, str]]:
     """``(target index, column)`` pairs whose value changes when the future is scrambled.
 
@@ -279,6 +340,9 @@ def find_future_dependence(
     ``sample`` is a number of random targets drawn with ``seed``, an explicit list of target
     indices, or ``None`` for all targets. Unless it is ``None``, ``edge_case_sample`` (with
     ``tz`` and ``per_stratum``) is always added, so the awkward cases are checked every run.
+
+    ``rows_known_in_advance``: ``events`` is the raw schedule, so its rows are never dropped or
+    added (see :func:`corrupt_after`). The targets' rows are never varied.
 
     Cost: one full rebuild per checked target. On the real data (~10M flights), run the
     end-to-end test on a subset (a few days of flights as events, a few hundred targets),
@@ -295,11 +359,12 @@ def find_future_dependence(
         for idx in edge_case_sample(targets, tz, per_stratum, seed).values():
             chosen += idx
         chosen = list(dict.fromkeys(chosen))  # drop duplicates, keep order
-    bad_targets = corrupt_after(targets, T, outcomes, seed=seed)
+    bad_targets = corrupt_after(targets, T, outcomes, seed=seed, rows_known_in_advance=True)
 
     problems = []
     for k, i in enumerate(chosen):
-        bad_events = corrupt_after(events, T.loc[i], outcomes, seed=seed + k + 1)
+        bad_events = corrupt_after(events, T.loc[i], outcomes, seed=seed + k + 1,
+                                   rows_known_in_advance=rows_known_in_advance)
         rebuilt = build(bad_targets, bad_events, T)
         for col in clean.columns:
             if not _same(clean.at[i, col], rebuilt.at[i, col], rtol):
@@ -317,6 +382,7 @@ def assert_no_future_dependence(
     seed: int = 0,
     tz: Mapping[str, str] | None = None,
     per_stratum: int = 3,
+    rows_known_in_advance: bool = False,
 ) -> None:
     """Raise :class:`LeakError` if any checked feature depends on an event after its T.
 
@@ -324,7 +390,8 @@ def assert_no_future_dependence(
     once per checked target).
     """
     problems = find_future_dependence(build, targets, events, T, outcomes, sample, seed,
-                                      tz=tz, per_stratum=per_stratum)
+                                      tz=tz, per_stratum=per_stratum,
+                                      rows_known_in_advance=rows_known_in_advance)
     if problems:
         by_col = pd.DataFrame(problems, columns=["index", "column"]).groupby("column")["index"]
         summary = by_col.agg(n_rows="count", example_index="first").reset_index()
