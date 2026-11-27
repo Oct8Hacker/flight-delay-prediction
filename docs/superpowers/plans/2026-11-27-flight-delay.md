@@ -168,7 +168,7 @@ docs/brief/  docs/superpowers/{specs,plans}/  data/ (git-ignored) data/MANIFEST.
 ---
 
 ## Team workflow (decided by owner): build-by-owner, review-by-peer
-- Each member builds their own tasks with their own AI agent (e.g. Claude Code running `superpowers:executing-plans` on just their tasks). They work on a branch `task-NN-short-name` and open a PR to `main`.
+- Each member builds their own tasks with their own AI agent (e.g. Claude Code running `superpowers:executing-plans` on just their tasks). They work on a branch named after the feature it adds, `feature/<what-it-adds>` (e.g. `feature/time-split`, `feature/g1-schedule-features`, `feature/bts-download`, `feature/boosting-models`) — never `task-NN` and open a PR to `main`.
 - **Another member reviews every PR** (pairs below). The reviewer checks the task's tests and Interfaces block against this plan. They must be able to explain the code, since that's viva prep. Merge only after approval plus green CI.
 - Task 0 adds GitHub Actions running `pytest` on every PR, plus branch protection on `main` (1 approving review required).
 - Interfaces blocks are the contract between people. Changing one means telling the consumers and updating this plan in the same PR.
