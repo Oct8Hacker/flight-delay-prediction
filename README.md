@@ -38,8 +38,10 @@ develop against the shared synthetic data in `tests/fixtures/synthetic.py`.
 ## Reproduce (filled in as tasks land)
 
 ```bash
-python scripts/download_data.py      # Task 1–2
-python scripts/build_dataset.py      # Task 3, 10
+python scripts/download_data.py                     # Task 1, BTS flight data
+python scripts/download_data.py --source airports   # Task 2, airport time-zone lookup
+python scripts/build_dataset.py                     # Task 3, 10
+python scripts/download_data.py --source weather    # After Task 3 writes configs/airports_top30.txt
 python scripts/tune.py --checkpoint 6 --all
 python scripts/run_cv.py --checkpoint 6
 python scripts/run_test.py           # runs ONCE

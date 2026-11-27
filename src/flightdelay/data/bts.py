@@ -1,8 +1,6 @@
 """Fetch the full BTS flight network and preserve the raw fields used in cleaning."""
 
 import logging
-import re
-from datetime import UTC, datetime
 from hashlib import file_digest, sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -12,17 +10,13 @@ import pandas as pd
 import requests
 
 from flightdelay.config import Config
+from flightdelay.data.downloads import manifest_lines, record_download, recorded_checksum
 
 
 _BASE_URL = "https://transtats.bts.gov/PREZIP"
 _FILE_PREFIX = "On_Time_Reporting_Carrier_On_Time_Performance_1987_present"
 _CHUNK_SIZE = 1024 * 1024
 _LOG = logging.getLogger(__name__)
-_MANIFEST_HEADER = (
-    "# Data manifest\n\n"
-    "| file | url | sha256 | downloaded_at_utc |\n"
-    "|---|---|---|---|\n"
-)
 
 # Keep local HHMM values, including 2400 and leading zeroes, for time-zone
 # normalization in the cleaning stage. Cancelled flights may lack outcomes.
@@ -95,42 +89,6 @@ def _download_archive(url: str, path: Path) -> str:
     return digest.hexdigest()
 
 
-def _recorded_checksum(rows: list[str], url: str) -> str | None:
-    if len(rows) != 1:
-        return None
-    fields = rows[0].strip("|").split("|")
-    if len(fields) != 4:
-        return None
-    _, saved_url, checksum, timestamp = (value.strip() for value in fields)
-    if saved_url != url or not re.fullmatch(r"[0-9a-f]{64}", checksum):
-        return None
-    try:
-        parsed = datetime.fromisoformat(timestamp)
-    except ValueError:
-        return None
-    return checksum if parsed.utcoffset() == UTC.utcoffset(None) else None
-
-
-def _record_archive(
-    manifest: Path, lines: list[str], path: Path, url: str, checksum: str
-) -> None:
-    downloaded_at = datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat()
-    row = f"| {path.name} | {url} | {checksum} | {downloaded_at} |"
-    prefix = f"| {path.name} |"
-    lines = [line for line in lines if not line.startswith(prefix)]
-    with NamedTemporaryFile(
-        mode="w", dir=manifest.parent, encoding="utf-8", delete=False
-    ) as temp:
-        temp_path = Path(temp.name)
-        try:
-            temp.write("\n".join([*lines, row]) + "\n")
-            temp.close()
-            temp_path.replace(manifest)
-        finally:
-            temp.close()
-            temp_path.unlink(missing_ok=True)
-
-
 def download_bts(cfg: Config) -> list[Path]:
     """Download the configured months in order and record each ZIP's provenance."""
     raw = cfg.paths["raw"]
@@ -143,19 +101,17 @@ def download_bts(cfg: Config) -> list[Path]:
     for month in months:
         url = bts_url(month.year, month.month)
         path = raw / url.rsplit("/", 1)[-1]
-        text = manifest.read_text(encoding="utf-8") if manifest.exists() else _MANIFEST_HEADER
-        lines = text.splitlines()
-        rows = [line for line in lines if line.startswith(f"| {path.name} |")]
-        recorded_checksum = _recorded_checksum(rows, url)
+        lines = manifest_lines(manifest)
+        saved_checksum = recorded_checksum(lines, path, url)
         checksum = None
         if path.exists():
             with path.open("rb") as saved:
                 checksum = file_digest(saved, "sha256").hexdigest()
-            if checksum == recorded_checksum:
+            if checksum == saved_checksum:
                 _LOG.info("Using cached %s", path.name)
                 paths.append(path)
                 continue
-            if recorded_checksum is None:
+            if saved_checksum is None:
                 # Recover provenance when a run saved the ZIP before the manifest.
                 try:
                     _validate_archive(path)
@@ -167,7 +123,7 @@ def download_bts(cfg: Config) -> list[Path]:
         if checksum is None:
             _LOG.info("Downloading %s", path.name)
             checksum = _download_archive(url, path)
-        _record_archive(manifest, lines, path, url, checksum)
+        record_download(manifest, lines, path, url, checksum)
         paths.append(path)
 
     return paths
