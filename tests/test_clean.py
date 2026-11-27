@@ -61,13 +61,21 @@ def test_actual_dep_uses_delay(airports, cfg):
     assert flights.loc[0, "actual_arr_utc"] == pd.Timestamp("2024-01-16 09:10Z")
 
 
-def test_dst_spring_forward(airports, cfg):
+@pytest.mark.parametrize(("day", "expected"), [
+    ("2023-03-12", "2023-03-12 08:00Z"),
+    ("2024-03-10", "2024-03-10 08:00Z"),
+])
+def test_dst_spring_forward(airports, cfg, day, expected):
     from flightdelay.clean import clean_bts
 
-    raw = _raw({"FlightDate": "2024-03-10", "CRSDepTime": "0230"})
+    raw = _raw(
+        {"FlightDate": day, "CRSDepTime": "0230"},
+        {"FlightDate": day, "CRSDepTime": "0300"},
+    )
     flights, _ = clean_bts(raw, airports, cfg)
 
-    assert flights.loc[0, "sched_dep_utc"] == pd.Timestamp("2024-03-10 08:00Z")
+    assert flights["sched_dep_utc"].tolist() == [pd.Timestamp(expected)] * 2
+    assert flights["flight_id"].tolist() == [0, 1]
 
 
 def test_dst_fall_back_uses_first_occurrence(airports, cfg):
@@ -116,16 +124,18 @@ def test_invalid_and_duplicate_rows_are_counted(airports, cfg):
     from flightdelay.clean import clean_bts
 
     raw = _raw(
-        {"DepDelay": None}, {"Origin": "ZZZ"}, {"CRSDepTime": "1260"},
+        {"Cancelled": 1}, {"Cancelled": 1}, {"DepDelay": None}, {"DepDelay": None},
+        {"Origin": "ZZZ"}, {"CRSDepTime": "1260"},
         {"Flight_Number_Reporting_Airline": "BAD"}, {}, {},
     )
     flights, report = clean_bts(raw, airports, cfg)
 
-    assert report["dropped_missing_dep_delay"] == 1
+    assert report["dropped_cancelled"] == 2
+    assert report["dropped_missing_dep_delay"] == 2
     assert report["dropped_unknown_origin_tz"] == 1
     assert report["dropped_invalid_schedule"] == 1
     assert report["dropped_invalid_flight_number"] == 1
-    assert report["duplicate_rows"] == 1
+    assert report["duplicate_rows"] == 3
     assert report["output_rows"] == len(flights) == 2
     assert flights["flight_id"].tolist() == [0, 1]
 
@@ -169,7 +179,12 @@ def test_clean_stage_writes_partitioned_flights_and_dev_airports(cfg, tmp_path, 
     airports_file = tmp_path / "airports_top30.txt"
     monkeypatch.setattr(sys, "argv", ["build_dataset.py", "--stage", "clean", "--airports-file", str(airports_file)])
 
-    build_dataset.main()
+    def unexpected_parquet_reread(*args, **kwargs):
+        pytest.fail("Development counts should be aggregated while writing monthly batches")
+
+    with monkeypatch.context() as stage:
+        stage.setattr(build_dataset.pd, "read_parquet", unexpected_parquet_reread)
+        build_dataset.main()
 
     flights = pd.read_parquet(interim / "flights.parquet")
     assert flights["flight_id"].tolist() == [0, 1]
@@ -177,3 +192,19 @@ def test_clean_stage_writes_partitioned_flights_and_dev_airports(cfg, tmp_path, 
     assert airports_file.read_text(encoding="utf-8") == "ORD\n"
     report = pd.read_csv(reports / "tables" / "cleaning_report.csv").set_index("rule")
     assert report.loc["input_rows", "count"] == report.loc["output_rows", "count"] == 2
+
+    may_archive = raw / "On_Time_Reporting_Carrier_On_Time_Performance_1987_present_2024_5.zip"
+    with ZipFile(may_archive, "w") as archive:
+        archive.writestr(
+            "flights.csv", _raw({"FlightDate": "2024-05-02", "Origin": "ORD"}).to_csv(index=False)
+        )
+
+    def fail_report(*args, **kwargs):
+        raise OSError("report destination unavailable")
+
+    with monkeypatch.context() as stage:
+        stage.setattr(pd.DataFrame, "to_csv", fail_report)
+        with pytest.raises(OSError, match="report destination"):
+            build_dataset.main()
+
+    assert pd.read_parquet(interim / "flights.parquet")["origin"].tolist() == ["ORD", "PHX"]

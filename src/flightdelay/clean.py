@@ -1,5 +1,7 @@
 """Normalize BTS flights without using actual clock fields to infer dates."""
 
+from collections import Counter
+
 import numpy as np
 import pandas as pd
 
@@ -84,7 +86,7 @@ def clean_bts(
         },
         index=rows.index,
     ).reset_index(drop=True)
-    report["duplicate_rows"] = int(rows.duplicated().sum())
+    report["duplicate_rows"] = int(raw.duplicated().sum())
     report["missing_or_invalid_tail"] = int(tail.isna().sum())
     report["missing_elapsed_time"] = int(elapsed.isna().sum())
     report["diverted_kept"] = int(diverted.sum())
@@ -92,9 +94,17 @@ def clean_bts(
     return flights, report
 
 
-def top_airports(flights: pd.DataFrame, cfg: Config) -> list[str]:
-    """Rank origins using only development departures, breaking ties by IATA."""
+def development_airport_counts(flights: pd.DataFrame, cfg: Config) -> Counter[str]:
+    """Count origins that depart within the development period."""
     in_dev = flights["sched_dep_utc"].between(cfg.window_start, cfg.dev_end)
-    counts = flights.loc[in_dev, "origin"].value_counts()
-    ranked = counts.sort_index().sort_values(ascending=False, kind="stable")
-    return ranked.head(cfg.n_top_airports).index.tolist()
+    return Counter(flights.loc[in_dev, "origin"].value_counts().to_dict())
+
+
+def rank_airports(counts: Counter[str], limit: int) -> list[str]:
+    """Rank origins by departure count, breaking ties by IATA code."""
+    return sorted(counts, key=lambda airport: (-counts[airport], airport))[:limit]
+
+
+def top_airports(flights: pd.DataFrame, cfg: Config) -> list[str]:
+    """Rank origins using only development departures."""
+    return rank_airports(development_airport_counts(flights, cfg), cfg.n_top_airports)

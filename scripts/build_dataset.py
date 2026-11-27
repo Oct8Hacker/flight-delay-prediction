@@ -11,7 +11,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from flightdelay.clean import clean_bts, top_airports
+from flightdelay.clean import clean_bts, development_airport_counts, rank_airports
 from flightdelay.config import DEFAULT_CONFIG, Config, load_config
 from flightdelay.data.airports import load_airports
 from flightdelay.data.bts import bts_month_urls, read_bts_month
@@ -25,7 +25,12 @@ def _build_clean_dataset(cfg: Config, archives: list[Path], airports_file: Path)
         path.parent.mkdir(parents=True, exist_ok=True)
 
     counts = Counter()
-    with TemporaryDirectory(dir=output.parent) as staging:
+    dev_counts = Counter()
+    with (
+        TemporaryDirectory(dir=output.parent) as staging,
+        TemporaryDirectory(dir=airports_file.parent) as airport_staging,
+        TemporaryDirectory(dir=report_path.parent) as report_staging,
+    ):
         temp = Path(staging) / output.name
         with ExitStack() as stack:
             writer = None
@@ -34,24 +39,21 @@ def _build_clean_dataset(cfg: Config, archives: list[Path], airports_file: Path)
                 flights, report = clean_bts(read_bts_month(archive), airports, cfg)
                 flights["flight_id"] += counts["output_rows"]
                 counts.update(report)
+                dev_counts.update(development_airport_counts(flights, cfg))
                 table = pa.Table.from_pandas(flights, preserve_index=False)
                 if writer is None:
                     writer = stack.enter_context(pq.ParquetWriter(temp, table.schema))
                 writer.write_table(table)
 
-        dev_departures = pd.read_parquet(
-            temp,
-            columns=["origin", "sched_dep_utc"],
-            filters=[
-                ("sched_dep_utc", ">=", cfg.window_start),
-                ("sched_dep_utc", "<=", cfg.dev_end),
-            ],
-        )
-        stations = top_airports(dev_departures, cfg)
+        stations = rank_airports(dev_counts, cfg.n_top_airports)
+        staged_airports = Path(airport_staging) / airports_file.name
+        staged_airports.write_text("".join(f"{iata}\n" for iata in stations), encoding="utf-8")
+        staged_report = Path(report_staging) / report_path.name
+        pd.DataFrame(counts.items(), columns=["rule", "count"]).to_csv(staged_report, index=False)
         temp.replace(output)
+        staged_airports.replace(airports_file)
+        staged_report.replace(report_path)
 
-    airports_file.write_text("".join(f"{iata}\n" for iata in stations), encoding="utf-8")
-    pd.DataFrame(counts.items(), columns=["rule", "count"]).to_csv(report_path, index=False)
     logging.info("Saved %d cleaned flights to %s", counts["output_rows"], output)
     logging.info("Saved %d development airports to %s", len(stations), airports_file)
     logging.info("Saved cleaning report to %s", report_path)
