@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from flightdelay.config import load_config
 from flightdelay.features.leak import (
     assert_asof_before_T,
     assert_no_future_dependence,
@@ -20,6 +21,9 @@ from tests.fixtures.synthetic import _AIRPORTS, FLIGHTS_SCHEMA, make_synthetic_f
 TZ = {"ORD": "America/Chicago", "PHX": "America/Phoenix", "LAS": "America/Los_Angeles",
       "DEN": "America/Denver", "ATL": "America/New_York"}
 H = pd.Timedelta(hours=1)
+_cfg = load_config()
+# every checkpoint the project uses: the model checkpoints plus the time-curve analysis
+CHECKPOINTS = sorted(set(_cfg.checkpoint_hours) | set(_cfg.time_curve_hours), reverse=True)
 MIN = pd.Timedelta(minutes=1)
 
 
@@ -195,12 +199,17 @@ def test_prev2_never_comes_from_another_tail():
 # ---------------------------------------------------------------- missing or invalid tails, gaps
 
 
-@pytest.mark.parametrize("tail", [None, "N", "NA", ""])
-def test_g5_nan_or_invalid_tail_has_no_prev(tail):
+@pytest.mark.parametrize("tail", [None, "", "  "])
+def test_g5_nan_or_empty_tail_has_no_prev(tail):
     out = build(chain(tail=tail))
     r = target_row(out)
     assert r["g5_has_prev_leg"] == 0
     assert strip_asof(out).iloc[1].drop("g5_has_prev_leg").isna().all()
+
+
+def test_tail_format_is_left_to_the_cleaner():
+    """clean.py owns tail validity. Any non-empty tail it lets through is used as-is."""
+    assert target_row(build(chain(tail="N")))["g5_has_prev_leg"] == 1
 
 
 def test_nan_tail_legs_are_never_someone_elses_prev():
@@ -348,7 +357,7 @@ def _naive(flights, i, T, max_gap_h=18):
     t = flights.loc[i]
     nan = dict.fromkeys(G5_FEATURES, np.nan) | {"g5_has_prev_leg": 0}
     tail = t["tail"]
-    if pd.isna(tail) or not (len(tail) >= 2 and tail[0] == "N" and tail[1].isdigit()):
+    if pd.isna(tail) or not tail.strip():
         return nan
     legs = flights[(flights["tail"] == tail) & (flights["sched_dep_utc"] < t["sched_dep_utc"])]
     legs = legs.sort_values(["sched_dep_utc", "sched_arr_utc", "flight_num"])
@@ -390,7 +399,7 @@ def _naive(flights, i, T, max_gap_h=18):
     return out
 
 
-@pytest.mark.parametrize("hours", [6, 1, 0.5])
+@pytest.mark.parametrize("hours", CHECKPOINTS)
 def test_g5_matches_naive(synth, hours):
     T = synth["sched_dep_utc"] - pd.Timedelta(hours=hours)
     out = build_g5_rotation(synth, synth, T, tz=_AIRPORTS)
@@ -402,17 +411,21 @@ def test_g5_matches_naive(synth, hours):
             assert (np.isnan(got) and np.isnan(want)) or np.isclose(got, want), (i, col, got, want)
 
 
-@pytest.mark.parametrize("hours", [6, 1, 0.5])
+@pytest.mark.parametrize("hours", CHECKPOINTS)
 def test_g5_passes_asof_check_on_synthetic(synth, hours):
     T = synth["sched_dep_utc"] - pd.Timedelta(hours=hours)
     assert_asof_before_T(build_g5_rotation(synth, synth, T, tz=_AIRPORTS), T)
 
 
-@pytest.mark.parametrize("hours", [6, 1])
+def test_checkpoints_cover_config():
+    assert CHECKPOINTS == [12, 6, 3, 1, 0.5]
+
+
+@pytest.mark.parametrize("hours", CHECKPOINTS)
 def test_g5_passes_corruption_check(synth, hours):
     T = synth["sched_dep_utc"] - pd.Timedelta(hours=hours)
     g5 = partial(build_g5_rotation, tz=_AIRPORTS)
-    assert_no_future_dependence(g5, synth, synth, T, sample=30, seed=hours, tz=_AIRPORTS)
+    assert_no_future_dependence(g5, synth, synth, T, sample=30, seed=int(hours * 10), tz=_AIRPORTS)
 
 
 def test_g5_passes_corruption_check_with_schedule(synth):

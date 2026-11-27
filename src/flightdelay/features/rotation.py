@@ -20,8 +20,12 @@ at T it may not have happened yet. The rules that keep this leak-safe:
   from the raw ``schedule`` (cancelled flights included) when one is given. TODO: until the
   cleaning stage writes that schedule, the cleaned table is the fallback, and it has this
   known gap (``test_fallback_without_schedule_skips_cancelled_prev_documented_gap``).
-- **Missing or invalid tails** (NaN, or not "N" + digit) link to nothing: every feature is
-  NaN and ``g5_has_prev_leg = 0``. A wrong aircraft's leg is worse than no leg.
+- **Missing tails** link to nothing: every feature is NaN and ``g5_has_prev_leg = 0``. A
+  wrong aircraft's leg is worse than no leg. Tail *validity* is decided by the cleaner
+  (``clean.py`` sets invalid tails to NaN), so this module applies no format rule of its own.
+  It only also treats empty or blank strings as missing. A raw schedule may not have been
+  through the cleaner, and a blank tail would otherwise join every blank-tail flight into one
+  fake aircraft.
 - **"Today"** is the target's origin-local date of scheduled departure, not ``fl_date``,
   because BTS files a "2400" departure under the previous day.
 
@@ -54,16 +58,14 @@ G5_FEATURES = [
     "g5_legs_flown_by_T",       # of those, how many had actually departed by T
 ]
 
-# A usable US registration starts with N and a digit (N323NV, N1000AA). Anything else is
-# treated as missing.
-_VALID_TAIL = r"N[0-9][0-9A-Z]*"
 _CHAIN_COLUMNS = ["tail", "origin", "dest", "flight_num", "sched_dep_utc", "sched_arr_utc",
                   "actual_dep_utc", "dep_delay_min", "actual_arr_utc", "arr_delay_min"]
 
 
 def _valid_tail(tail: pd.Series) -> pd.Series:
+    """The cleaned tail, with empty or blank strings also treated as missing (see module doc)."""
     tail = tail.astype("string")
-    return tail.where(tail.str.fullmatch(_VALID_TAIL).fillna(False).astype(bool))
+    return tail.where(tail.str.strip().str.len().gt(0).fillna(False).astype(bool))
 
 
 def _local_day_start(targets: pd.DataFrame, tz: Mapping[str, str]) -> pd.Series:
@@ -153,7 +155,8 @@ def build_g5_rotation(
     arr = (p_aa <= Tr).fillna(False).astype(bool)
 
     block = p_sa - p_sd
-    # earliest arrival consistent with what is known at T
+    # Earliest arrival consistent with what is known at T. The duration is always the
+    # *scheduled* block (CRSElapsedTime). The actual arrival is used only once it is <= T.
     not_left_eta = p_sd.where(p_sd > Tr, Tr) + block
     eta = not_left_eta.mask(dep, p_ad + block).mask(arr, p_aa)
     slack = mins(tsched - eta).where(has)
