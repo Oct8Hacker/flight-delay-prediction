@@ -42,7 +42,7 @@ BTS raw (not read),DivAirportLandings,BTS (not read),outcome-like,"Diversion det
 Cleaned flights,flight_id,clean_bts,known-in-advance,Row identifier (meta column). Never a feature.
 Cleaned flights,fl_date,BTS FlightDate,known-in-advance,"BTS scheduled date. A 2400 departure keeps the previous day here, so 'today' uses the origin-local date of sched_dep_utc instead."
 Cleaned flights,carrier,BTS Reporting_Airline,known-in-advance,Operating carrier from the schedule.
-Cleaned flights,tail,BTS Tail_Number,known-in-advance,Normalised tail (N-prefixed). NaN when missing or invalid. Same planned-vs-flown caveat as Tail_Number (same-day swaps leak a little).
+Cleaned flights,tail,BTS Tail_Number,known-in-advance,Normalised tail (N-prefixed). NaN when missing or invalid. Same planned-vs-flown limitation as Tail_Number.
 Cleaned flights,flight_num,BTS Flight_Number_Reporting_Airline,known-in-advance,Scheduled flight number.
 Cleaned flights,origin,BTS Origin,known-in-advance,Scheduled origin.
 Cleaned flights,dest,BTS Dest,known-in-advance,Scheduled destination.

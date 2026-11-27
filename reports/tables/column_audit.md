@@ -61,7 +61,7 @@ Types: **known-in-advance** (published schedule/calendar), **observed-by-T** (an
 | `flight_id` | known-in-advance | Row identifier (meta column). Never a feature. | clean_bts |
 | `fl_date` | known-in-advance | BTS scheduled date. A 2400 departure keeps the previous day here, so 'today' uses the origin-local date of sched_dep_utc instead. | BTS FlightDate |
 | `carrier` | known-in-advance | Operating carrier from the schedule. | BTS Reporting_Airline |
-| `tail` | known-in-advance | Normalised tail (N-prefixed). NaN when missing or invalid. Same planned-vs-flown caveat as Tail_Number (same-day swaps leak a little). | BTS Tail_Number |
+| `tail` | known-in-advance | Normalised tail (N-prefixed). NaN when missing or invalid. Same planned-vs-flown limitation as Tail_Number. | BTS Tail_Number |
 | `flight_num` | known-in-advance | Scheduled flight number. | BTS Flight_Number_Reporting_Airline |
 | `origin` | known-in-advance | Scheduled origin. | BTS Origin |
 | `dest` | known-in-advance | Scheduled destination. | BTS Dest |

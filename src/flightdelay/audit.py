@@ -135,8 +135,8 @@ CLEANED: list[AuditRow] = as_rows([
      "origin-local date of sched_dep_utc instead."),
     ("carrier", "BTS Reporting_Airline", KNOWN, "Operating carrier from the schedule."),
     ("tail", "BTS Tail_Number", KNOWN,
-     "Normalised tail (N-prefixed). NaN when missing or invalid. Same planned-vs-flown caveat as "
-     "Tail_Number (same-day swaps leak a little)."),
+     "Normalised tail (N-prefixed). NaN when missing or invalid. Same planned-vs-flown "
+     "limitation as Tail_Number."),
     ("flight_num", "BTS Flight_Number_Reporting_Airline", KNOWN, "Scheduled flight number."),
     ("origin", "BTS Origin", KNOWN, "Scheduled origin."),
     ("dest", "BTS Dest", KNOWN, "Scheduled destination."),
