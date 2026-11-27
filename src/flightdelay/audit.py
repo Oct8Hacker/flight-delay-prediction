@@ -69,8 +69,10 @@ BTS_READ: list[AuditRow] = as_rows([
     ("FlightDate", "BTS", KNOWN, "Scheduled local date of departure, published with the schedule."),
     ("Reporting_Airline", "BTS", KNOWN, "Operating carrier, fixed by the schedule."),
     ("Tail_Number", "BTS", KNOWN,
-     "Aircraft assignment, normally set the day before. BTS records the tail that actually "
-     "flew, so a same-day aircraft swap is a small, documented look-ahead in the rotation links."),
+     "Aircraft assignments are planned in advance and most flights keep them. BTS records the "
+     "aircraft that actually flew, so a same-day swap leaks a little future information into "
+     "the rotation links. We measure the impact by comparing G5's contribution at the 6 h and "
+     "0.5 h checkpoints."),
     ("Flight_Number_Reporting_Airline", "BTS", KNOWN, "Flight number, fixed by the schedule."),
     ("Origin", "BTS", KNOWN, "Scheduled origin airport."),
     ("Dest", "BTS", KNOWN, "Scheduled destination airport."),
@@ -132,7 +134,8 @@ CLEANED: list[AuditRow] = as_rows([
      "origin-local date of sched_dep_utc instead."),
     ("carrier", "BTS Reporting_Airline", KNOWN, "Operating carrier from the schedule."),
     ("tail", "BTS Tail_Number", KNOWN,
-     "Normalised tail (N-prefixed). NaN when missing or invalid. Same-day swap caveat as Tail_Number."),
+     "Normalised tail (N-prefixed). NaN when missing or invalid. Same planned-vs-flown caveat as "
+     "Tail_Number (same-day swaps leak a little)."),
     ("flight_num", "BTS Flight_Number_Reporting_Airline", KNOWN, "Scheduled flight number."),
     ("origin", "BTS Origin", KNOWN, "Scheduled origin."),
     ("dest", "BTS Dest", KNOWN, "Scheduled destination."),
