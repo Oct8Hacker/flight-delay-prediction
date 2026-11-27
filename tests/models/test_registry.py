@@ -35,3 +35,10 @@ def test_random_forest(features):
     model.fit(features, np.arange(len(features)) % 2)
     assert model["model"].random_state == 17
     assert np.isfinite(model.predict_proba(features)).all()
+
+def test_logreg_scaler_uses_training_rows_only(features):
+    model = build_model("logreg", {}, 0)
+    model.fit(features, np.arange(len(features)) % 2)
+    model.predict_proba(features.iloc[:2].assign(g1_distance=1e9, g1_origin="NEW"))
+    scaler = model["preprocess"].named_transformers_["numeric"]["scale"]
+    assert scaler.mean_[1] == pytest.approx(features.g1_distance.mean())

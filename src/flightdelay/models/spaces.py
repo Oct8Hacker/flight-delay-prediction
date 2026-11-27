@@ -28,3 +28,10 @@ def _random_forest(trial):
 
 
 SEARCH_SPACES["random_forest"] = _random_forest
+
+def _logreg(trial):
+    return {"C": trial.suggest_float("C", 0.001, 100, log=True),
+            "class_weight": trial.suggest_categorical("class_weight", [None, "balanced"])}
+
+
+SEARCH_SPACES["logreg"] = _logreg

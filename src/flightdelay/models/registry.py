@@ -4,7 +4,8 @@ import numpy as np
 from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
-from sklearn.preprocessing import OrdinalEncoder
+from sklearn.linear_model import LogisticRegression
+from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, StandardScaler
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.dummy import DummyClassifier
@@ -73,4 +74,20 @@ def _random_forest(params, seed):
 
 
 MODEL_BUILDERS["random_forest"] = _random_forest
+MODEL_NAMES = list(MODEL_BUILDERS)
+
+def _linear_preprocessor():
+    numeric = Pipeline([("impute", SimpleImputer(strategy="median", add_indicator=True)),
+                        ("scale", StandardScaler())])
+    categorical = OneHotEncoder(min_frequency=100, handle_unknown="ignore")
+    return ColumnTransformer([("numeric", numeric, _numeric),
+                              ("categorical", categorical, _categorical)])
+
+
+def _logreg(params, seed):
+    return Pipeline([("preprocess", _linear_preprocessor()),
+                     ("model", LogisticRegression(max_iter=1000, random_state=seed, **params))])
+
+
+MODEL_BUILDERS["logreg"] = _logreg
 MODEL_NAMES = list(MODEL_BUILDERS)
