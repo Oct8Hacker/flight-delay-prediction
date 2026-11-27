@@ -327,8 +327,6 @@ def test_allegiant_tail_links_legs():
     assert r["g5_has_prev_leg"] == 1
 
 
-@pytest.mark.xfail(strict=True, reason="clean.py:63-64 blanks Allegiant tails like '323NV'; the fix "
-                   "(normalise to 'N323NV') is pending in the cleaning PR. Drop this marker then.")
 def test_raw_allegiant_tail_is_normalised_by_cleaning():
     from flightdelay.clean import clean_bts
     from flightdelay.config import load_config
