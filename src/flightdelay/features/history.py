@@ -34,26 +34,39 @@ def build_g2_history(targets, flights, T):
 
     cfg = load_config()
     keys = ["carrier", "origin", "dest"]
-    history = flights[keys + ["late"]].assign(day=flights.actual_dep_utc.dt.tz_convert("UTC").dt.floor("D"))
+    # All post-development checkpoints use the same final development snapshot.
+    eligible = flights.actual_dep_utc.le(cfg.dev_end) & flights.late.notna()
+    history = flights.loc[eligible, [*keys, "late", "actual_dep_utc", "sched_dep_utc"]].copy()
+    history["day"] = history.actual_dep_utc.dt.tz_convert("UTC").dt.floor("D")
     queries = targets[keys].assign(day=T.reindex(targets.index).dt.tz_convert("UTC").dt.floor("D"))
-    history["hour"] = flights.sched_dep_utc.dt.tz_convert("UTC").dt.hour
+    freeze_day = cfg.dev_end.floor("D") + pd.Timedelta(days=1)
+    frozen = queries["day"] >= freeze_day
+    queries["day"] = queries["day"].clip(upper=freeze_day)
+    history["hour"] = history.sched_dep_utc.dt.tz_convert("UTC").dt.hour
     queries["hour"] = targets.sched_dep_utc.dt.tz_convert("UTC").dt.hour
     network = _window_counts(history, queries, [], cfg.history_window_days)
     prior = network.late / network.total.where(network.total > 0)
+    # Every smoothed estimate depends on the network prior, including unseen groups.
+    latest_by_day = history.actual_dep_utc.groupby(history["day"]).max().sort_index()
+    days = queries["day"] - pd.Timedelta(days=1)
+    latest = latest_by_day.reindex(days, method="ffill").set_axis(targets.index)
+    stamp = latest.mask(frozen, cfg.dev_end).where(prior.notna().to_numpy())
     groups = {"carrier": ["carrier"], "origin": ["origin"], "route": ["origin", "dest"]}
     groups["carrier_origin_hour"] = ["carrier", "origin", "hour"]
     result = pd.DataFrame(index=targets.index)
     for name, group in groups.items():
         counts = _window_counts(history, queries, group, cfg.history_window_days)
         rate = (counts.late + cfg.history_prior_m * prior) / (counts.total + cfg.history_prior_m)
-        result["g2_rate_" + name] = rate.to_numpy()
+        column = "g2_rate_" + name
+        result[column] = rate.to_numpy()
+        result["asof__" + column] = stamp
     return result
 
 # Rows for the combined AuditRow(column, source, audit_type, justification) table.
 G2_AUDIT_ROWS = [
     ("g2_rate_" + group, "BTS cleaned departures: " + source, "observed-by-T",
      "Only actual departures in the 90 completed UTC days before the checkpoint "
-     "supply late labels for the group and its network prior.")
+     "supply the group and network prior; test rows use the frozen development snapshot.")
     for group, source in [
         ("carrier", "carrier"), ("origin", "origin"), ("route", "origin, dest"),
         ("carrier_origin_hour", "carrier, origin, scheduled UTC departure hour"),
