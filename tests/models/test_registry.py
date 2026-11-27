@@ -23,3 +23,9 @@ def test_baseline_probabilities(features):
     np.testing.assert_allclose(hist.predict_proba(X)[:, 1], [y.mean(), *X.iloc[1:, 1]])
     majority = build_model("majority", {}, 0).fit(features, y)
     assert np.all(majority.predict(X) == 0)
+
+def test_decision_tree(features):
+    model = build_model("decision_tree", {"ccp_alpha": 0.001}, 2)
+    model.fit(features, np.arange(len(features)) % 2)
+    future = features.iloc[:1].assign(g1_origin="unseen", g1_distance=np.nan)
+    assert np.isclose(model.predict_proba(future).sum(), 1)

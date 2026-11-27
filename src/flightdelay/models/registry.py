@@ -2,6 +2,10 @@
 
 import numpy as np
 from sklearn.base import BaseEstimator, ClassifierMixin
+from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import OrdinalEncoder
+from sklearn.tree import DecisionTreeClassifier
 from sklearn.dummy import DummyClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.utils.validation import check_is_fitted
@@ -38,3 +42,27 @@ MODEL_NAMES = list(MODEL_BUILDERS)
 
 def build_model(name, params, seed):
     return MODEL_BUILDERS[name](params, seed)
+
+def _categorical(X):
+    return [c for c in X if c in ("g1_carrier", "g1_origin", "g1_dest")]
+
+
+def _numeric(X):
+    return [c for c in X if c not in _categorical(X)]
+
+
+def _tree_pipeline(estimator):
+    transform = ColumnTransformer([
+        ("categorical", OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1,
+                                       encoded_missing_value=-1), _categorical),
+        ("numeric", SimpleImputer(strategy="median", add_indicator=True), _numeric),
+    ])
+    return Pipeline([("preprocess", transform), ("model", estimator)])
+
+
+def _decision_tree(params, seed):
+    return _tree_pipeline(DecisionTreeClassifier(random_state=seed, **params))
+
+
+MODEL_BUILDERS["decision_tree"] = _decision_tree
+MODEL_NAMES = list(MODEL_BUILDERS)
