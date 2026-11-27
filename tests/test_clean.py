@@ -1,0 +1,179 @@
+from dataclasses import replace
+import sys
+from zipfile import ZipFile
+
+import pandas as pd
+import pytest
+
+from flightdelay.config import load_config
+from tests.fixtures.synthetic import FLIGHTS_SCHEMA
+
+
+@pytest.fixture
+def cfg():
+    return load_config()
+
+
+@pytest.fixture
+def airports():
+    return pd.DataFrame({"iata": ["ORD", "PHX"], "tz": ["America/Chicago", "America/Phoenix"]})
+
+
+def _raw(*overrides):
+    base = {
+        "FlightDate": "2024-01-15",
+        "Reporting_Airline": "AA",
+        "Tail_Number": "N123AA",
+        "Flight_Number_Reporting_Airline": "42",
+        "Origin": "ORD",
+        "Dest": "PHX",
+        "CRSDepTime": "1010",
+        "DepTime": "1110",
+        "DepDelay": 15.0,
+        "CRSArrTime": "1201",
+        "ArrDelay": -5.0,
+        "CRSElapsedTime": 205.0,
+        "Cancelled": 0,
+        "Diverted": 0,
+        "Distance": 1440.0,
+    }
+    return pd.DataFrame([base | row for row in overrides])
+
+
+def test_2400_rolls_to_next_day(airports, cfg):
+    from flightdelay.clean import clean_bts
+
+    flights, _ = clean_bts(_raw({"CRSDepTime": "2400"}), airports, cfg)
+
+    assert flights.loc[0, "fl_date"] == pd.Timestamp("2024-01-15")
+    assert flights.loc[0, "sched_dep_utc"] == pd.Timestamp("2024-01-16 06:00Z")
+    assert dict(zip(flights.columns, flights.dtypes.astype(str), strict=True)) == FLIGHTS_SCHEMA
+
+
+def test_actual_dep_uses_delay(airports, cfg):
+    from flightdelay.clean import clean_bts
+
+    raw = _raw({"CRSDepTime": "2350", "DepTime": "1700", "DepDelay": 30})
+    flights, _ = clean_bts(raw, airports, cfg)
+
+    assert flights.loc[0, "actual_dep_utc"] == pd.Timestamp("2024-01-16 06:20Z")
+    assert flights.loc[0, "sched_arr_utc"] == pd.Timestamp("2024-01-16 09:15Z")
+    assert flights.loc[0, "actual_arr_utc"] == pd.Timestamp("2024-01-16 09:10Z")
+
+
+def test_dst_spring_forward(airports, cfg):
+    from flightdelay.clean import clean_bts
+
+    raw = _raw({"FlightDate": "2024-03-10", "CRSDepTime": "0230"})
+    flights, _ = clean_bts(raw, airports, cfg)
+
+    assert flights.loc[0, "sched_dep_utc"] == pd.Timestamp("2024-03-10 08:00Z")
+
+
+def test_dst_fall_back_uses_first_occurrence(airports, cfg):
+    from flightdelay.clean import clean_bts
+
+    raw = _raw({"FlightDate": "2023-11-05", "CRSDepTime": "0130"})
+    flights, _ = clean_bts(raw, airports, cfg)
+
+    assert flights.loc[0, "sched_dep_utc"] == pd.Timestamp("2023-11-05 06:30Z")
+
+
+def test_cancelled_dropped_diverted_kept(airports, cfg):
+    from flightdelay.clean import clean_bts
+
+    raw = _raw({"Cancelled": 1, "DepDelay": None}, {"Diverted": 1})
+    flights, report = clean_bts(raw, airports, cfg)
+
+    assert report["dropped_cancelled"] == 1
+    assert report["dropped_missing_dep_delay"] == 0
+    assert flights["diverted"].tolist() == [True]
+    assert flights["actual_dep_utc"].notna().all()
+    assert flights["actual_arr_utc"].isna().all()
+
+
+def test_late_label_boundary(airports, cfg):
+    from flightdelay.clean import clean_bts
+
+    flights, _ = clean_bts(_raw({"DepDelay": 14}, {"DepDelay": 15}), airports, cfg)
+
+    assert flights["late"].tolist() == [0, 1]
+    assert flights["late"].dtype == "int8"
+
+
+def test_bad_tail_becomes_nan(airports, cfg):
+    from flightdelay.clean import clean_bts
+
+    raw = _raw({"Tail_Number": None}, {"Tail_Number": "BAD42"}, {"Tail_Number": "N123AA"})
+    flights, report = clean_bts(raw, airports, cfg)
+
+    assert flights["tail"].isna().tolist() == [True, True, False]
+    assert flights.loc[2, "tail"] == "N123AA"
+    assert report["missing_or_invalid_tail"] == 2
+
+
+def test_invalid_and_duplicate_rows_are_counted(airports, cfg):
+    from flightdelay.clean import clean_bts
+
+    raw = _raw(
+        {"DepDelay": None}, {"Origin": "ZZZ"}, {"CRSDepTime": "1260"},
+        {"Flight_Number_Reporting_Airline": "BAD"}, {}, {},
+    )
+    flights, report = clean_bts(raw, airports, cfg)
+
+    assert report["dropped_missing_dep_delay"] == 1
+    assert report["dropped_unknown_origin_tz"] == 1
+    assert report["dropped_invalid_schedule"] == 1
+    assert report["dropped_invalid_flight_number"] == 1
+    assert report["duplicate_rows"] == 1
+    assert report["output_rows"] == len(flights) == 2
+    assert flights["flight_id"].tolist() == [0, 1]
+
+
+def test_top_airports_uses_development_dates_and_stable_ties(cfg):
+    from flightdelay.clean import top_airports
+
+    flights = pd.DataFrame({
+        "origin": ["PHX", "ORD", "BOS", "PHX", "PHX", "PHX", "SJU"],
+        "sched_dep_utc": pd.to_datetime([
+            "2023-01-01", "2024-04-30", "2024-04-30", "2024-05-01",
+            "2024-05-02", "2022-12-31", "2024-05-01",
+        ], utc=True),
+    })
+
+    assert top_airports(flights, replace(cfg, n_top_airports=2)) == ["BOS", "ORD"]
+
+
+def test_clean_stage_writes_partitioned_flights_and_dev_airports(cfg, tmp_path, monkeypatch):
+    from scripts import build_dataset
+
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    (raw / "airports.csv").write_text(
+        "ident,iso_country,iata_code,latitude_deg,longitude_deg\n"
+        "KORD,US,ORD,41.9786,-87.9048\nKPHX,US,PHX,33.4343,-112.0116\n",
+        encoding="utf-8",
+    )
+    for month, day, origin in [(4, "2024-04-30", "ORD"), (5, "2024-05-02", "PHX")]:
+        name = f"On_Time_Reporting_Carrier_On_Time_Performance_1987_present_2024_{month}.zip"
+        with ZipFile(raw / name, "w") as archive:
+            archive.writestr("flights.csv", _raw({"FlightDate": day, "Origin": origin}).to_csv(index=False))
+    interim = tmp_path / "interim"
+    reports = tmp_path / "reports"
+    monkeypatch.setattr(build_dataset, "load_config", lambda _: replace(
+        cfg,
+        window_start=pd.Timestamp("2024-04-01", tz="UTC"),
+        window_end=pd.Timestamp("2024-05-31 23:59:59", tz="UTC"),
+        paths={"raw": raw, "interim": interim, "reports": reports},
+    ))
+    airports_file = tmp_path / "airports_top30.txt"
+    monkeypatch.setattr(sys, "argv", ["build_dataset.py", "--stage", "clean", "--airports-file", str(airports_file)])
+
+    build_dataset.main()
+
+    flights = pd.read_parquet(interim / "flights.parquet")
+    assert flights["flight_id"].tolist() == [0, 1]
+    assert flights["origin"].tolist() == ["ORD", "PHX"]
+    assert airports_file.read_text(encoding="utf-8") == "ORD\n"
+    report = pd.read_csv(reports / "tables" / "cleaning_report.csv").set_index("rule")
+    assert report.loc["input_rows", "count"] == report.loc["output_rows", "count"] == 2
