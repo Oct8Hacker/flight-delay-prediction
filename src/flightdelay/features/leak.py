@@ -19,8 +19,10 @@ mechanically, and two independent checks do that:
 
 **Undated outcomes** (``UNDATED_OUTCOMES``: ``diverted``, ``cancelled``). BTS gives no time for
 a diversion or a cancellation, so we can never say it was known by T. Builders must not read
-these columns for any flight. A cancelled leg is simply one that has not departed by T, which
-``actual_dep_utc`` (NaT) already says. The corruption check scrambles these flags on *every*
+these columns for any flight. A leg's departure and arrival enter features only through their
+own times: a cancelled leg keeps a departure BTS recorded for it (a pushback before the
+cancellation), and otherwise its ``actual_dep_utc`` is NaT, so it has simply not departed by T.
+The corruption check scrambles these flags on *every*
 row, whatever the time, so a builder that reads them is flagged. The column audit lists them
 as outcome-like as a second line of defence.
 
