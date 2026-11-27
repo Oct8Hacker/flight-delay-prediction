@@ -319,6 +319,30 @@ def test_fallback_without_schedule_skips_cancelled_prev_documented_gap():
     assert r["g5_legs_sched_before"] == 1
 
 
+# ---------------------------------------------------------------- delays come from timestamps
+
+SCHEDULE_COLUMNS = ["flight_id", "fl_date", "carrier", "tail", "flight_num", "origin", "dest",
+                    "sched_dep_utc", "sched_arr_utc", "actual_dep_utc", "actual_arr_utc",
+                    "cancelled", "diverted"]
+
+
+def test_delays_are_derived_from_actual_minus_scheduled_times():
+    # prev departs 30 min late and lands 20 min late, both by T = 20:00Z (T-0.5h)
+    flights = chain(prev_delay=30, prev_arr_delay=20)
+    wrong = flights.assign(dep_delay_min=999.0, arr_delay_min=999.0)  # must never be read
+    r = build(wrong, hours=0.5).iloc[1]
+    assert r["g5_prev_dep_delay"] == 30
+    assert r["g5_prev_min_delay_by_T"] == 30
+    assert r["g5_prev_arr_delay"] == 20
+
+
+def test_schedule_with_only_raw_schedule_columns():
+    flights = chain(prev_delay=30, prev_arr_delay=20)
+    schedule = flights.assign(cancelled=False)[SCHEDULE_COLUMNS]  # no delay minutes at all
+    from_schedule = build(flights, hours=0.5, schedule=schedule)
+    pd.testing.assert_frame_equal(from_schedule, build(flights, hours=0.5))
+
+
 # ---------------------------------------------------------------- Allegiant tails
 
 
