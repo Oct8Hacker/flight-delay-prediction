@@ -125,4 +125,18 @@ _To be filled by the G4 owner: add `G4_AUDIT_ROWS` to `src/flightdelay/features/
 
 ## G5 Rotation
 
-_To be filled by the G5 owner: add `G5_AUDIT_ROWS` to `src/flightdelay/features/rotation.py`._
+| column | type | justification | source |
+|---|---|---|---|
+| `g5_has_prev_leg` | known-in-advance | Previous leg = same tail's latest scheduled departure before this one, within 18 h. | BTS schedule: same tail's legs |
+| `g5_sched_turn_min` | known-in-advance | Scheduled turnaround: both times are from the schedule. | BTS schedule: same tail's legs |
+| `g5_prev_same_station` | known-in-advance | Whether the previous leg lands at this flight's origin. 0 means a leg is missing between them. | BTS schedule: same tail's legs |
+| `g5_prev_departed_by_T` | observed-by-T | Previous leg's actual departure <= T, also for a leg cancelled after pushback. | BTS actual times of the same tail's earlier legs |
+| `g5_prev_dep_delay` | observed-by-T | Shown only if the previous leg departed by T. | BTS actual times of the same tail's earlier legs |
+| `g5_prev_min_delay_by_T` | observed-by-T | Its delay if departed by T, else the lower bound max(0, T - scheduled departure). | BTS actual times of the same tail's earlier legs |
+| `g5_prev_arrived_by_T` | observed-by-T | Previous leg's actual arrival <= T. A diverted leg arrives only if it reached its scheduled destination (BTS DivArrDelay). | BTS actual times of the same tail's earlier legs |
+| `g5_prev_arr_delay` | observed-by-T | Shown only if the previous leg arrived by T. | BTS actual times of the same tail's earlier legs |
+| `g5_inbound_slack_min` | observed-by-T | Scheduled departure minus the earliest inbound arrival consistent with what is known at T. | BTS actual times of the same tail's earlier legs |
+| `g5_known_late_inbound` | observed-by-T | Slack < 0: by T it is certain the aircraft cannot be in by scheduled departure. | BTS actual times of the same tail's earlier legs |
+| `g5_prev2_dep_delay` | observed-by-T | Leg before the previous one, shown only if it departed by T. | BTS actual times of the same tail's earlier legs |
+| `g5_legs_sched_before` | known-in-advance | Same tail's legs scheduled earlier on this flight's origin-local day (not fl_date: 2400 rule). | BTS schedule: same tail's legs |
+| `g5_legs_flown_by_T` | observed-by-T | Of those legs, how many had actually departed by T. | BTS actual times of the same tail's earlier legs |

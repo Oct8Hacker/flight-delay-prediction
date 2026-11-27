@@ -76,3 +76,16 @@ G2 History,g2_rate_carrier,BTS cleaned departures: carrier,observed-by-T,Only ac
 G2 History,g2_rate_origin,BTS cleaned departures: origin,observed-by-T,Only actual departures in the 90 completed UTC days before the checkpoint supply the group and network prior; test rows use the frozen development snapshot.
 G2 History,g2_rate_route,"BTS cleaned departures: origin, dest",observed-by-T,Only actual departures in the 90 completed UTC days before the checkpoint supply the group and network prior; test rows use the frozen development snapshot.
 G2 History,g2_rate_carrier_origin_hour,"BTS cleaned departures: carrier, origin, scheduled UTC departure hour",observed-by-T,Only actual departures in the 90 completed UTC days before the checkpoint supply the group and network prior; test rows use the frozen development snapshot.
+G5 Rotation,g5_has_prev_leg,BTS schedule: same tail's legs,known-in-advance,"Previous leg = same tail's latest scheduled departure before this one, within 18 h."
+G5 Rotation,g5_sched_turn_min,BTS schedule: same tail's legs,known-in-advance,Scheduled turnaround: both times are from the schedule.
+G5 Rotation,g5_prev_same_station,BTS schedule: same tail's legs,known-in-advance,Whether the previous leg lands at this flight's origin. 0 means a leg is missing between them.
+G5 Rotation,g5_prev_departed_by_T,BTS actual times of the same tail's earlier legs,observed-by-T,"Previous leg's actual departure <= T, also for a leg cancelled after pushback."
+G5 Rotation,g5_prev_dep_delay,BTS actual times of the same tail's earlier legs,observed-by-T,Shown only if the previous leg departed by T.
+G5 Rotation,g5_prev_min_delay_by_T,BTS actual times of the same tail's earlier legs,observed-by-T,"Its delay if departed by T, else the lower bound max(0, T - scheduled departure)."
+G5 Rotation,g5_prev_arrived_by_T,BTS actual times of the same tail's earlier legs,observed-by-T,Previous leg's actual arrival <= T. A diverted leg arrives only if it reached its scheduled destination (BTS DivArrDelay).
+G5 Rotation,g5_prev_arr_delay,BTS actual times of the same tail's earlier legs,observed-by-T,Shown only if the previous leg arrived by T.
+G5 Rotation,g5_inbound_slack_min,BTS actual times of the same tail's earlier legs,observed-by-T,Scheduled departure minus the earliest inbound arrival consistent with what is known at T.
+G5 Rotation,g5_known_late_inbound,BTS actual times of the same tail's earlier legs,observed-by-T,Slack < 0: by T it is certain the aircraft cannot be in by scheduled departure.
+G5 Rotation,g5_prev2_dep_delay,BTS actual times of the same tail's earlier legs,observed-by-T,"Leg before the previous one, shown only if it departed by T."
+G5 Rotation,g5_legs_sched_before,BTS schedule: same tail's legs,known-in-advance,Same tail's legs scheduled earlier on this flight's origin-local day (not fl_date: 2400 rule).
+G5 Rotation,g5_legs_flown_by_T,BTS actual times of the same tail's earlier legs,observed-by-T,"Of those legs, how many had actually departed by T."
