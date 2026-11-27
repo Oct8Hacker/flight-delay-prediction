@@ -228,21 +228,49 @@ def test_checkpoints_cover_config():
 
 @pytest.mark.parametrize("hours", CHECKPOINTS)
 def test_end_to_end_leak(stubs, flights, weather, cfg, hours):
-    """The key leak test: scramble everything after each target's T, in the flights and then
-    in the weather, rebuild all groups, and require every feature to stay the same."""
+    """The key leak test: scramble everything after each target's T, rebuild all groups, and
+    require every feature to stay the same. It runs once per input, the others kept clean:
+    the cleaned flights (whose rows after T are also dropped and added, because a flight not
+    departed by T may still be cancelled), the raw schedule (rows known in advance, so only
+    its outcomes are scrambled) and the weather."""
+    schedule = flights.assign(cancelled=flights.index % 9 == 4)  # every ninth leg cancelled
+    for c in ["actual_dep_utc", "actual_arr_utc", "dep_delay_min", "arr_delay_min"]:
+        schedule.loc[schedule["cancelled"], c] = pd.NA
+    cleaned = flights.loc[~schedule["cancelled"]]
+    targets = cleaned.loc[cleaned["origin"].isin(TARGET_AIRPORTS)]
+    T = targets["sched_dep_utc"] - pd.Timedelta(hours=hours)
+
+    def via_flights(t, events, T):
+        return build_group_table(t, T, FeatureInputs(events, weather, _AIRPORTS, schedule), cfg)
+
+    def via_schedule(t, events, T):
+        return build_group_table(t, T, FeatureInputs(cleaned, weather, _AIRPORTS, events), cfg)
+
+    def via_weather(t, events, T):
+        return build_group_table(t, T, FeatureInputs(cleaned, events, _AIRPORTS, schedule), cfg)
+
+    seed = int(hours * 10)
+    assert_no_future_dependence(via_flights, targets, cleaned, T, FLIGHT_OUTCOMES,
+                                sample=15, seed=seed, tz=_AIRPORTS)
+    assert_no_future_dependence(via_schedule, targets, schedule, T, FLIGHT_OUTCOMES,
+                                sample=15, seed=seed, tz=_AIRPORTS, rows_known_in_advance=True)
+    assert_no_future_dependence(via_weather, targets, weather, T, WEATHER_OUTCOMES,
+                                sample=15, seed=seed, tz=_AIRPORTS)
+
+
+@pytest.mark.parametrize("hours", [6, 1])
+def test_end_to_end_leak_fails_without_the_raw_schedule(stubs, flights, weather, cfg, hours):
+    """Without a schedule, G3 and G5 fall back to the cleaned flights, which uses which of its
+    rows exist after T. The build is meant to fail the leak check that way (tests only)."""
     targets = flights.loc[flights["origin"].isin(TARGET_AIRPORTS)]
     T = targets["sched_dep_utc"] - pd.Timedelta(hours=hours)
 
     def via_flights(t, events, T):
         return build_group_table(t, T, FeatureInputs(events, weather, _AIRPORTS), cfg)
 
-    def via_weather(t, events, T):
-        return build_group_table(t, T, FeatureInputs(flights, events, _AIRPORTS), cfg)
-
-    assert_no_future_dependence(via_flights, targets, flights, T, FLIGHT_OUTCOMES,
-                                sample=15, seed=int(hours * 10), tz=_AIRPORTS)
-    assert_no_future_dependence(via_weather, targets, weather, T, WEATHER_OUTCOMES,
-                                sample=15, seed=int(hours * 10), tz=_AIRPORTS)
+    with pytest.raises(LeakError, match="g5_"):
+        assert_no_future_dependence(via_flights, targets, flights, T, FLIGHT_OUTCOMES,
+                                    sample=15, seed=int(hours * 10), tz=_AIRPORTS)
 
 
 # ---------------------------------------------------------------- raw schedule from raw BTS rows
