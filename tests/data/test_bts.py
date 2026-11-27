@@ -118,3 +118,65 @@ def test_download_rejects_non_zip_response(single_month, monkeypatch):
         download_bts(single_month)
 
     assert list(single_month.paths["raw"].iterdir()) == []
+
+
+def test_download_rejects_zip_with_corrupt_csv(single_month, bts_zip, monkeypatch):
+    from flightdelay.data.bts import download_bts
+
+    payload = bts_zip.read_bytes().replace(b"JFK,2024", b"ORD,2024", 1)
+
+    def get(*args, **kwargs):
+        response = requests.Response()
+        response.status_code = 200
+        response.raw = BytesIO(payload)
+        return response
+
+    monkeypatch.setattr(requests, "get", get)
+
+    with pytest.raises(BadZipFile, match="flights.csv"):
+        download_bts(single_month)
+
+    assert list(single_month.paths["raw"].iterdir()) == []
+
+
+def test_download_repairs_corrupt_cached_archive(single_month, bts_zip, monkeypatch):
+    from flightdelay.data.bts import download_bts
+
+    payload = bts_zip.read_bytes()
+
+    def get(*args, **kwargs):
+        response = requests.Response()
+        response.status_code = 200
+        response.raw = BytesIO(payload)
+        return response
+
+    monkeypatch.setattr(requests, "get", get)
+    path, = download_bts(single_month)
+    path.write_bytes(b"truncated archive")
+
+    assert download_bts(single_month) == [path]
+    assert path.read_bytes() == payload
+    manifest = path.parent.parent / "MANIFEST.md"
+    assert manifest.read_text(encoding="utf-8").count(EXPECTED_URL) == 1
+
+
+def test_download_repairs_incomplete_manifest_record(single_month, bts_zip, monkeypatch):
+    from flightdelay.data.bts import download_bts
+
+    raw = single_month.paths["raw"]
+    raw.mkdir()
+    path = raw / EXPECTED_URL.rsplit("/", 1)[-1]
+    path.write_bytes(bts_zip.read_bytes())
+    manifest = raw.parent / "MANIFEST.md"
+    with manifest.open("a", encoding="utf-8") as output:
+        output.write(f"| {path.name} | {EXPECTED_URL} |")
+
+    def unexpected_download(*args, **kwargs):
+        pytest.fail("A valid cached ZIP can repair the manifest")
+
+    monkeypatch.setattr(requests, "get", unexpected_download)
+
+    assert download_bts(single_month) == [path]
+    record = manifest.read_text(encoding="utf-8")
+    assert record.count(EXPECTED_URL) == 1
+    assert f"| {sha256(path.read_bytes()).hexdigest()} |" in record
