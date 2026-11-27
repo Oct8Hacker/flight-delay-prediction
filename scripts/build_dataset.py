@@ -17,7 +17,12 @@ from flightdelay.config import DEFAULT_CONFIG, Config, load_config
 from flightdelay.data.airports import load_airports
 from flightdelay.audit import write_audit_table
 from flightdelay.data.bts import bts_month_urls, read_bts_month
-from flightdelay.features.build import build_features, read_target_airports, write_features
+from flightdelay.features.build import (
+    build_features,
+    read_target_airports,
+    target_airports_file,
+    write_features,
+)
 
 
 def _build_clean_dataset(cfg: Config, archives: list[Path], airports_file: Path) -> None:
@@ -82,7 +87,7 @@ def _build_features(cfg: Config, hours: list[float], airports_file: Path) -> Non
                         "flights are missing from them", schedule_path.name)
     airports = load_airports(cfg)
     tz = dict(zip(airports["iata"], airports["tz"]))
-    targets = read_target_airports(airports_file)
+    targets = read_target_airports(airports_file or target_airports_file(cfg))
 
     for path in write_audit_table(cfg.paths["reports"] / "tables" / "column_audit"):
         logging.info("Saved column audit to %s", path)

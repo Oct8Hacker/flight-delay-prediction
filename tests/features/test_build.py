@@ -90,10 +90,13 @@ def test_targets_are_flights_from_target_airports(stubs, flights, weather, cfg):
 
 
 def test_default_target_airports_come_from_config_file(stubs, flights, weather, cfg, tmp_path, monkeypatch):
-    path = tmp_path / "airports_top30.txt"
-    path.write_text("ORD\n", encoding="utf-8")
-    monkeypatch.setattr(build, "TARGET_AIRPORTS_FILE", path)
-    df = build_features(flights, weather, cfg, 1, tz=_AIRPORTS)
+    # the cleaning stage names the list after n_top_airports, next to the default config
+    monkeypatch.setattr(build, "DEFAULT_CONFIG", tmp_path / "default.yaml")
+    (tmp_path / "airports_top7.txt").write_text("ORD\n", encoding="utf-8")
+    (tmp_path / "airports_top30.txt").write_text("ATL\n", encoding="utf-8")
+    seven = replace(cfg, n_top_airports=7)
+    assert build.target_airports_file(seven) == tmp_path / "airports_top7.txt"
+    df = build_features(flights, weather, seven, 1, tz=_AIRPORTS)
     assert set(df["origin"]) == {"ORD"}
 
 
