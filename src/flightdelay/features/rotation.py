@@ -107,9 +107,9 @@ def build_g5_rotation(
     """G5 features for ``targets`` at checkpoints ``T``, aligned to ``targets.index``.
 
     ``tz`` maps origin IATA -> IANA zone. ``schedule`` is the raw schedule from
-    ``clean.clean_bts_with_schedule`` and is the chain. The dataset build always passes it.
-    Without one, ``flights`` is the chain, which is right only if it holds every scheduled
-    leg (as in hand-built tests). ``max_gap_h`` defaults to ``rotation_max_gap_h``.
+    ``clean.clean_bts_with_schedule`` and is the chain. ``schedule=None`` chains on the
+    cleaned flights and skips cancelled legs; tests only. The production build always passes
+    the raw schedule and fails without it. ``max_gap_h`` defaults to ``rotation_max_gap_h``.
     """
     if max_gap_h is None:
         from flightdelay.config import load_config
