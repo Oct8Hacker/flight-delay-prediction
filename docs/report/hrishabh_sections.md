@@ -91,7 +91,7 @@ Some outcomes cannot be checked against T at all. BTS gives no timestamp for a c
 
 ### 3.4 Evidence: deliberate breakages are caught
 
-For each check we wrote leaky builders on purpose and confirmed that the check rejects them, while the honest version of the same builder passes on the same data. All of these tests run in CI on synthetic flights, which include a DST day, a 2400 departure, missing tails and diverted legs. The current suite passes (185 tests).
+For each check we wrote leaky builders on purpose and confirmed that the check rejects them, while the honest version of the same builder passes on the same data. All of these tests run in CI on synthetic flights, which include a DST day, a 2400 departure, missing tails and diverted legs. The current suite passes ([TBD: final test count]).
 
 | Deliberate breakage | Caught by | Test |
 |---|---|---|
