@@ -1,4 +1,5 @@
-"""Build the cleaned BTS flights dataset, raw schedule, and development airport list."""
+"""Build the cleaned BTS flights, raw schedule and development airport list (stage ``clean``),
+then the feature tables for each checkpoint (stage ``features``)."""
 
 import argparse
 import logging
@@ -14,7 +15,9 @@ import pyarrow.parquet as pq
 from flightdelay.clean import clean_bts_with_schedule, development_airport_counts, rank_airports
 from flightdelay.config import DEFAULT_CONFIG, Config, load_config
 from flightdelay.data.airports import load_airports
+from flightdelay.audit import write_audit_table
 from flightdelay.data.bts import bts_month_urls, read_bts_month
+from flightdelay.features.build import build_features, read_target_airports, write_features
 
 
 def _build_clean_dataset(cfg: Config, archives: list[Path], airports_file: Path) -> None:
@@ -67,9 +70,37 @@ def _build_clean_dataset(cfg: Config, archives: list[Path], airports_file: Path)
     logging.info("Saved cleaning report to %s", report_path)
 
 
+def _build_features(cfg: Config, hours: list[float], airports_file: Path) -> None:
+    interim = cfg.paths["interim"]
+    flights = pd.read_parquet(interim / "flights.parquet")
+    weather = pd.read_parquet(interim / "weather.parquet")
+    schedule_path = interim / "schedule.parquet"
+    schedule = pd.read_parquet(schedule_path) if schedule_path.is_file() else None
+    if schedule is None:
+        # TODO: remove once the cleaning stage writes the raw schedule (cancelled flights kept)
+        logging.warning("No %s: congestion and rotation use the cleaned table, so cancelled "
+                        "flights are missing from them", schedule_path.name)
+    airports = load_airports(cfg)
+    tz = dict(zip(airports["iata"], airports["tz"]))
+    targets = read_target_airports(airports_file)
+
+    for path in write_audit_table(cfg.paths["reports"] / "tables" / "column_audit"):
+        logging.info("Saved column audit to %s", path)
+    for h in hours:
+        features = build_features(flights, weather, cfg, h, tz=tz, schedule=schedule,
+                                  target_airports=targets)
+        path = write_features(features, cfg, h)
+        logging.info("Saved %d target flights x %d columns at T-%gh to %s",
+                     len(features), features.shape[1], h, path)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", choices=["clean"], default="clean")
+    parser.add_argument("--stage", choices=["clean", "features"], default="clean")
+    parser.add_argument(
+        "--checkpoint", type=float, action="append",
+        help="Hours before departure for the features stage; repeatable (default: config checkpoints)",
+    )
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="Config YAML path")
     parser.add_argument(
         "--airports-file", type=Path,
@@ -79,6 +110,9 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
     cfg = load_config(args.config)
+    if args.stage == "features":
+        _build_features(cfg, args.checkpoint or list(cfg.checkpoint_hours), args.airports_file)
+        return
     archives = [cfg.paths["raw"] / url.rsplit("/", 1)[-1] for url in bts_month_urls(cfg)]
     if not archives:
         parser.error("The configured data window contains no BTS archive months.")
