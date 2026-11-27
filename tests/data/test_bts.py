@@ -1,0 +1,120 @@
+from dataclasses import replace
+from hashlib import sha256
+from io import BytesIO
+from zipfile import BadZipFile, ZipFile
+
+import pandas as pd
+import pytest
+import requests
+
+from flightdelay.config import load_config
+
+
+EXPECTED_URL = (
+    "https://transtats.bts.gov/PREZIP/"
+    "On_Time_Reporting_Carrier_On_Time_Performance_1987_present_2024_1.zip"
+)
+
+
+@pytest.fixture
+def bts_zip(tmp_path):
+    path = tmp_path / "monthly.zip"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("readme.html", "BTS documentation")
+        archive.writestr(
+            "flights.csv",
+            "Origin,FlightDate,Reporting_Airline,Tail_Number,"
+            "Flight_Number_Reporting_Airline,Dest,CRSDepTime,DepTime,DepDelay,"
+            "CRSArrTime,ArrDelay,CRSElapsedTime,Cancelled,Diverted,Distance,Unused\n"
+            "JFK,2024-01-01,AA,N123AA,42,LAX,0030,0045,15.00,0350,12.00,"
+            "380.00,0.00,0.00,2475.00,ignore\n"
+            "LAX,2024-01-01,AA,,43,JFK,2400,,,0800,,300.00,1.00,0.00,2475.00,ignore\n",
+        )
+    return path
+
+
+def test_bts_url_format():
+    from flightdelay.data.bts import bts_url
+
+    assert bts_url(2024, 1) == EXPECTED_URL
+
+
+def test_read_bts_month(bts_zip):
+    from flightdelay.data.bts import BTS_COLUMNS, read_bts_month
+
+    flights = read_bts_month(bts_zip)
+
+    assert list(flights.columns) == list(BTS_COLUMNS)
+    assert "Unused" not in flights.columns
+    assert flights["CRSDepTime"].tolist() == ["0030", "2400"]
+    assert flights.loc[0, "DepDelay"] == 15
+    assert pd.isna(flights.loc[1, "DepDelay"])
+    assert flights["Cancelled"].tolist() == [0, 1]
+
+
+@pytest.fixture
+def single_month(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "MANIFEST.md").write_text(
+        "| file | url | sha256 | downloaded_at_utc |\n|---|---|---|---|\n",
+        encoding="utf-8",
+    )
+    return replace(
+        load_config(),
+        window_start=pd.Timestamp("2024-01-01", tz="UTC"),
+        window_end=pd.Timestamp("2024-01-31", tz="UTC"),
+        paths={"raw": data / "raw"},
+    )
+
+
+def test_download_records_archive_and_skips_on_rerun(single_month, bts_zip, monkeypatch):
+    from flightdelay.data.bts import download_bts
+
+    payload = bts_zip.read_bytes()
+
+    def get(url, *, stream, timeout):
+        assert url == EXPECTED_URL
+        response = requests.Response()
+        response.status_code = 200
+        response.raw = BytesIO(payload)
+        return response
+
+    monkeypatch.setattr(requests, "get", get)
+    path, = download_bts(single_month)
+
+    assert path.name == EXPECTED_URL.rsplit("/", 1)[-1]
+    assert path.read_bytes() == payload
+    manifest = path.parent.parent / "MANIFEST.md"
+    record = manifest.read_text(encoding="utf-8")
+    checksum = sha256(payload).hexdigest()
+    captured_at, = [
+        pd.Timestamp(row.split("|")[4].strip())
+        for row in record.splitlines()
+        if f"| {path.name} | {EXPECTED_URL} | {checksum} |" in row
+    ]
+    assert str(captured_at.tz) == "UTC"
+
+    def unexpected_download(*args, **kwargs):
+        pytest.fail("Cached archive should not be downloaded again")
+
+    monkeypatch.setattr(requests, "get", unexpected_download)
+    assert download_bts(single_month) == [path]
+    assert manifest.read_text(encoding="utf-8") == record
+
+
+def test_download_rejects_non_zip_response(single_month, monkeypatch):
+    from flightdelay.data.bts import download_bts
+
+    def get(*args, **kwargs):
+        response = requests.Response()
+        response.status_code = 200
+        response.raw = BytesIO(b"<html>Temporary source error</html>")
+        return response
+
+    monkeypatch.setattr(requests, "get", get)
+
+    with pytest.raises(BadZipFile):
+        download_bts(single_month)
+
+    assert list(single_month.paths["raw"].iterdir()) == []
