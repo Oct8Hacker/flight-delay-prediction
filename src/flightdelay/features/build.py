@@ -27,12 +27,11 @@ from pathlib import Path
 import pandas as pd
 
 from flightdelay.audit import outcome_like, unaudited
-from flightdelay.config import REPO_ROOT, Config
+from flightdelay.config import DEFAULT_CONFIG, Config
 from flightdelay.features.leak import ASOF_PREFIX, LeakError, assert_asof_before_T, strip_asof
 
 META_COLS = ["flight_id", "sched_dep_utc", "origin", "late", "dep_delay_min"]
 CAT_COLS = ["g1_carrier", "g1_origin", "g1_dest"]
-TARGET_AIRPORTS_FILE = REPO_ROOT / "configs" / "airports_top30.txt"
 
 
 @dataclass(frozen=True)
@@ -128,8 +127,13 @@ def build_group_table(
     return pd.concat(parts, axis=1)
 
 
-def read_target_airports(path: str | Path | None = None) -> list[str]:
-    path = Path(path or TARGET_AIRPORTS_FILE)
+def target_airports_file(cfg: Config) -> Path:
+    """``configs/airports_top{n_top_airports}.txt``, the list the cleaning stage writes."""
+    return DEFAULT_CONFIG.with_name(f"airports_top{cfg.n_top_airports}.txt")
+
+
+def read_target_airports(path: str | Path) -> list[str]:
+    path = Path(path)
     return [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
@@ -145,8 +149,8 @@ def build_features(
 ) -> pd.DataFrame:
     """``META_COLS`` + every ``g1_``-``g5_`` feature for flights leaving the target airports,
     at ``T = sched_dep_utc - checkpoint_h``. Target airports default to
-    ``configs/airports_top30.txt`` (ranked on development data only)."""
-    airports = list(target_airports) if target_airports is not None else read_target_airports()
+    ``configs/airports_top{n_top_airports}.txt`` (ranked on development data only)."""
+    airports = list(target_airports) if target_airports is not None else read_target_airports(target_airports_file(cfg))
     targets = flights.loc[flights["origin"].isin(airports)]
     T = targets["sched_dep_utc"] - pd.Timedelta(hours=checkpoint_h)
     table = build_group_table(targets, T, FeatureInputs(flights, weather, tz, schedule), cfg)
