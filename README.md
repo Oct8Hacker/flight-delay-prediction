@@ -48,3 +48,24 @@ python scripts/run_test.py           # runs ONCE
 python scripts/run_analysis.py
 python scripts/make_tables.py
 ```
+
+### Flights and schedule outputs
+
+`python scripts/build_dataset.py --stage clean` writes both `data/interim/flights.parquet`
+and `data/interim/schedule.parquet` in monthly batches. The schedule includes cancelled and
+diverted legs and flights without observed departure times. Its columns are `flight_id`,
+`fl_date`, `carrier`, `tail`, `flight_num`, `origin`, `dest`, `sched_dep_utc`, `sched_arr_utc`,
+`actual_dep_utc`, `actual_arr_utc`, `cancelled`, and `diverted`. Both files use the same
+`flight_id` for a BTS source row in the selected, chronologically ordered archives. Use the ID
+as a join key. Filtering can leave gaps in either file. The cleaning report counts schedule
+rows separately and records exclusions for unresolvable origin time zones, invalid scheduled
+departures, and invalid flight numbers.
+
+G3 congestion and G5 rotation should use the schedule for candidate legs, including eventual
+cancellations. At checkpoint `T`, use actual departure or arrival events only if their timestamps
+are at or before `T`. The final cancellation and diversion flags describe outcomes without
+observation timestamps. Departure times come from signed BTS delays. If only a local clock time
+is reported, the actual timestamp stays missing because a clock alone cannot resolve the date.
+The schedule records a diverted flight's actual arrival only when BTS reports that it reached
+its scheduled destination with a corresponding arrival delay. Unreported times and aircraft tails
+remain missing.

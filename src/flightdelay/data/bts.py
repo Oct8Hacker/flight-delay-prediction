@@ -38,6 +38,7 @@ _BTS_DTYPES = {
     "Distance": "float32",
 }
 BTS_COLUMNS = tuple(_BTS_DTYPES)
+_DIVERSION_DTYPES = {"DivReachedDest": "Int8", "DivArrDelay": "float32"}
 
 
 def bts_url(year: int, month: int) -> str:
@@ -60,11 +61,20 @@ def _flight_csv(archive: ZipFile) -> str:
     return members[0]
 
 
-def read_bts_month(zip_path: str | Path) -> pd.DataFrame:
-    """Read only the required flight columns from a BTS monthly ZIP."""
-    with ZipFile(zip_path) as archive, archive.open(_flight_csv(archive)) as csv:
-        flights = pd.read_csv(csv, usecols=BTS_COLUMNS, dtype=_BTS_DTYPES)
-    return flights.loc[:, list(BTS_COLUMNS)]
+def read_bts_month(zip_path: str | Path, *, include_diversion_details: bool = False) -> pd.DataFrame:
+    """Read required flight fields and, for the schedule, available diversion fields."""
+    with ZipFile(zip_path) as archive:
+        member = _flight_csv(archive)
+        dtypes = _BTS_DTYPES
+        if include_diversion_details:
+            with archive.open(member) as csv:
+                header = pd.read_csv(csv, nrows=0).columns
+            dtypes = _BTS_DTYPES | {
+                name: dtype for name, dtype in _DIVERSION_DTYPES.items() if name in header
+            }
+        with archive.open(member) as csv:
+            flights = pd.read_csv(csv, usecols=list(dtypes), dtype=dtypes)
+    return flights.loc[:, list(dtypes)]
 
 
 def _validate_archive(path: Path) -> None:
