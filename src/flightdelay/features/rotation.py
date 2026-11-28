@@ -44,7 +44,7 @@ from collections.abc import Mapping
 import numpy as np
 import pandas as pd
 
-from flightdelay.features.leak import KNOWN_IN_ADVANCE, _aligned_T, asof_col
+from flightdelay.features.leak import KNOWN_IN_ADVANCE, aligned_T, asof_col
 
 G5_FEATURES = [
     "g5_has_prev_leg",          # a previous leg exists within the gap (schedule)
@@ -117,7 +117,7 @@ def build_g5_rotation(
         from flightdelay.config import load_config
 
         max_gap_h = load_config().rotation_max_gap_h
-    T = _aligned_T(T, targets.index)
+    T = aligned_T(T, targets.index)
     source = schedule if schedule is not None else flights
     if source is None:
         raise ValueError("need flights or a schedule to find previous legs")

@@ -13,7 +13,10 @@ from flightdelay.features.leak import (
     UNDATED_OUTCOMES,
     WEATHER_OUTCOMES,
     LeakError,
+    _aligned_T,
+    _is_utc,
     _vary_rows,
+    aligned_T,
     asof_col,
     assert_asof_before_T,
     assert_no_future_dependence,
@@ -21,6 +24,7 @@ from flightdelay.features.leak import (
     edge_case_sample,
     find_asof_violations,
     find_future_dependence,
+    is_utc,
     known_in_advance,
     strip_asof,
 )
@@ -34,6 +38,47 @@ def _frame(values, asof, T=T0):
     idx = pd.Index([10, 11, 12])
     feats = pd.DataFrame({"g9_x": values, asof_col("g9_x"): pd.to_datetime(asof, utc=True)}, index=idx)
     return feats, pd.Series(T, index=idx)
+
+
+# ---------------------------------------------------------------- time helpers
+
+
+@pytest.mark.parametrize("values, expected", [
+    (pd.to_datetime(["2024-03-06 12:00"]).tz_localize("UTC"), True),
+    (pd.to_datetime(["2024-03-06 12:00"]).tz_localize("UTC").astype("datetime64[s, UTC]"), True),
+    (pd.to_datetime(["2024-03-06 12:00"]), False),                                     # naive
+    (pd.to_datetime(["2024-01-06 12:00"]).tz_localize("Europe/London"), False),        # UTC offset, not UTC
+    (pd.to_datetime(["2024-03-06 12:00"]).tz_localize("America/Chicago"), False),
+    (["2024-03-06 12:00Z"], False),                                                    # strings
+])
+def test_is_utc(values, expected):
+    assert is_utc(pd.Series(values)) is expected
+
+
+def test_aligned_T_reindexes_to_the_feature_rows():
+    T = pd.Series(pd.to_datetime(["2024-03-06 10:00Z", "2024-03-06 11:00Z", "2024-03-06 12:00Z"]),
+                  index=[7, 3, 5])
+    out = aligned_T(T, pd.Index([5, 7]))
+    assert out.index.tolist() == [5, 7]
+    assert out.tolist() == [T[5], T[7]]
+    assert is_utc(out)
+
+
+@pytest.mark.parametrize("T, index, message", [
+    (pd.Series(pd.to_datetime(["2024-03-06 12:00"]), index=[1]), [1], "tz-aware UTC"),
+    (pd.Series(pd.to_datetime(["2024-03-06 12:00"]).tz_localize("America/Chicago"), index=[1]), [1],
+     "tz-aware UTC"),
+    (pd.Series(pd.to_datetime(["2024-03-06 12:00Z"]), index=[1]), [1, 2], "no checkpoint"),
+    (pd.Series(pd.to_datetime(["2024-03-06 12:00Z", None], utc=True), index=[1, 2]), [1, 2], "missing"),
+])
+def test_aligned_T_rejects_bad_checkpoints(T, index, message):
+    with pytest.raises(ValueError, match=message):
+        aligned_T(T, pd.Index(index))
+
+
+def test_private_aliases_still_point_to_the_public_helpers():
+    # #18 (G4 weather) imports the old names; drop this test with the aliases.
+    assert _is_utc is is_utc and _aligned_T is aligned_T
 
 
 # ---------------------------------------------------------------- as-of check

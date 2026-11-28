@@ -96,12 +96,23 @@ def strip_asof(df: pd.DataFrame) -> pd.DataFrame:
     return df.drop(columns=[c for c in df.columns if c.startswith(ASOF_PREFIX)])
 
 
-def _is_utc(s: pd.Series) -> bool:
+def is_utc(s: pd.Series) -> bool:
+    """Whether ``s`` holds tz-aware timestamps in UTC (``datetime64[..., UTC]``).
+
+    Naive timestamps and other time zones (even ones equal to UTC right now, such as
+    ``Europe/London`` in winter) are rejected: checkpoints and event times must be UTC.
+    """
     return isinstance(s.dtype, pd.DatetimeTZDtype) and str(s.dtype.tz) == "UTC"
 
 
-def _aligned_T(T: pd.Series, index: pd.Index) -> pd.Series:
-    if not _is_utc(T):
+def aligned_T(T: pd.Series, index: pd.Index) -> pd.Series:
+    """``T`` (one checkpoint per row) reindexed to ``index``, checked for use by a builder.
+
+    Raises ``ValueError`` if ``T`` is not tz-aware UTC (:func:`is_utc`), if any label of
+    ``index`` has no entry in ``T``, or if any of those entries is missing (NaT). Builders call
+    it first, so a misaligned or partial ``T`` fails loudly instead of yielding NaN features.
+    """
+    if not is_utc(T):
         raise ValueError(f"T must be tz-aware UTC timestamps, got {T.dtype}")
     if not index.isin(T.index).all():
         raise ValueError("T has no checkpoint for some feature rows")
@@ -109,6 +120,12 @@ def _aligned_T(T: pd.Series, index: pd.Index) -> pd.Series:
     if T.isna().any():
         raise ValueError("T is missing for some feature rows")
     return T
+
+
+# Old private names, kept so #18 (G4 weather), which imports them, keeps working.
+# Remove these aliases once #18 switches to ``aligned_T`` and ``is_utc``.
+_is_utc = is_utc
+_aligned_T = aligned_T
 
 
 # ---------------------------------------------------------------- 1. as-of check
@@ -120,7 +137,7 @@ def find_asof_violations(features: pd.DataFrame, T: pd.Series) -> pd.DataFrame:
     A NaT as-of is allowed only where the value is missing too: "no source event, no value"
     (e.g. no previous leg). A present value with no as-of could hide a leak, so it fails.
     """
-    T = _aligned_T(T, features.index)
+    T = aligned_T(T, features.index)
     asofs = {c[len(ASOF_PREFIX):] for c in features.columns if c.startswith(ASOF_PREFIX)}
     feats = [c for c in features.columns if not c.startswith(ASOF_PREFIX)]
     rows = []
@@ -136,7 +153,7 @@ def find_asof_violations(features: pd.DataFrame, T: pd.Series) -> pd.DataFrame:
             report(col, "missing as-of column")
             continue
         stamp = features[asof_col(col)]
-        if not _is_utc(stamp):
+        if not is_utc(stamp):
             report(col, "as-of is not a UTC timestamp")
             continue
         report(col, "as-of after T", stamp > T)
@@ -354,7 +371,7 @@ def find_future_dependence(
     end-to-end test on a subset (a few days of flights as events, a few hundred targets),
     not on the whole table.
     """
-    T = _aligned_T(T, targets.index)
+    T = aligned_T(T, targets.index)
     clean = build(targets, events, T)
     if isinstance(sample, int):
         rng = np.random.default_rng(seed)
