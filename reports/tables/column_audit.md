@@ -10,7 +10,7 @@ Types: **known-in-advance** (published schedule/calendar), **observed-by-T** (an
 |---|---|---|---|
 | `FlightDate` | known-in-advance | Scheduled local date of departure, published with the schedule. | BTS |
 | `Reporting_Airline` | known-in-advance | Operating carrier, fixed by the schedule. | BTS |
-| `Tail_Number` | known-in-advance | Aircraft assignments are planned in advance and most flights keep them. BTS records the aircraft that actually flew, so a same-day swap leaks a little future information into the rotation links. We measure the impact by comparing G5's contribution at the 6 h and 0.5 h checkpoints. | BTS |
+| `Tail_Number` | known-in-advance | Aircraft assignments are planned in advance and most flights keep them. BTS records the aircraft that actually flew, so a same-day swap puts future information into the rotation links. Limitation: BTS does not record the planned aircraft, so the swap effect cannot be measured or separated from G5's real signal, and its bias has no known sign. | BTS |
 | `Flight_Number_Reporting_Airline` | known-in-advance | Flight number, fixed by the schedule. | BTS |
 | `Origin` | known-in-advance | Scheduled origin airport. | BTS |
 | `Dest` | known-in-advance | Scheduled destination airport. | BTS |
@@ -61,7 +61,7 @@ Types: **known-in-advance** (published schedule/calendar), **observed-by-T** (an
 | `flight_id` | known-in-advance | Row identifier (meta column). Never a feature. | clean_bts |
 | `fl_date` | known-in-advance | BTS scheduled date. A 2400 departure keeps the previous day here, so 'today' uses the origin-local date of sched_dep_utc instead. | BTS FlightDate |
 | `carrier` | known-in-advance | Operating carrier from the schedule. | BTS Reporting_Airline |
-| `tail` | known-in-advance | Normalised tail (N-prefixed). NaN when missing or invalid. Same planned-vs-flown caveat as Tail_Number (same-day swaps leak a little). | BTS Tail_Number |
+| `tail` | known-in-advance | Normalised tail (N-prefixed). NaN when missing or invalid. Same planned-vs-flown limitation as Tail_Number. | BTS Tail_Number |
 | `flight_num` | known-in-advance | Scheduled flight number. | BTS Flight_Number_Reporting_Airline |
 | `origin` | known-in-advance | Scheduled origin. | BTS Origin |
 | `dest` | known-in-advance | Scheduled destination. | BTS Dest |
@@ -125,18 +125,4 @@ _To be filled by the G4 owner: add `G4_AUDIT_ROWS` to `src/flightdelay/features/
 
 ## G5 Rotation
 
-| column | type | justification | source |
-|---|---|---|---|
-| `g5_has_prev_leg` | known-in-advance | Previous leg = same tail's latest scheduled departure before this one, within 18 h. | BTS schedule: same tail's legs |
-| `g5_sched_turn_min` | known-in-advance | Scheduled turnaround: both times are from the schedule. | BTS schedule: same tail's legs |
-| `g5_prev_same_station` | known-in-advance | Whether the previous leg lands at this flight's origin. 0 means a leg is missing between them. | BTS schedule: same tail's legs |
-| `g5_prev_departed_by_T` | observed-by-T | Previous leg's actual departure <= T. | BTS actual times of the same tail's earlier legs |
-| `g5_prev_dep_delay` | observed-by-T | Shown only if the previous leg departed by T. | BTS actual times of the same tail's earlier legs |
-| `g5_prev_min_delay_by_T` | observed-by-T | Its delay if departed by T, else the lower bound max(0, T - scheduled departure). | BTS actual times of the same tail's earlier legs |
-| `g5_prev_arrived_by_T` | observed-by-T | Previous leg's actual arrival <= T. Diverted = never. | BTS actual times of the same tail's earlier legs |
-| `g5_prev_arr_delay` | observed-by-T | Shown only if the previous leg arrived by T. | BTS actual times of the same tail's earlier legs |
-| `g5_inbound_slack_min` | observed-by-T | Scheduled departure minus the earliest inbound arrival consistent with what is known at T. | BTS actual times of the same tail's earlier legs |
-| `g5_known_late_inbound` | observed-by-T | Slack < 0: by T it is certain the aircraft cannot be in by scheduled departure. | BTS actual times of the same tail's earlier legs |
-| `g5_prev2_dep_delay` | observed-by-T | Leg before the previous one, shown only if it departed by T. | BTS actual times of the same tail's earlier legs |
-| `g5_legs_sched_before` | known-in-advance | Same tail's legs scheduled earlier on this flight's origin-local day (not fl_date: 2400 rule). | BTS schedule: same tail's legs |
-| `g5_legs_flown_by_T` | observed-by-T | Of those legs, how many had actually departed by T. | BTS actual times of the same tail's earlier legs |
+_To be filled by the G5 owner: add `G5_AUDIT_ROWS` to `src/flightdelay/features/rotation.py`._

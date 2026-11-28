@@ -118,12 +118,14 @@ docs/brief/  docs/superpowers/{specs,plans}/  data/ (git-ignored) data/MANIFEST.
 - Prev leg = the same tail's flight with the latest `sched_dep_utc` before the target's, within 18h. Found with a groupby-shift on tail sorted by `sched_dep_utc` (schedule = known in advance).
 - [ ] Tests: `test_g5_hides_delay_not_yet_observed` (prev departs T+5min → `prev_departed_by_T=0`, `prev_dep_delay` NaN). `test_g5_lower_bound_when_overdue`. `test_g5_nan_tail_has_no_prev`. `test_g5_gap_over_18h_no_prev`. `test_g5_matches_naive`.
 - [ ] Implement, pass, commit.
+- [ ] TODO: G5 checkpoint ablation: how much rotation information adds vs lead time (`scripts/analysis/g5_checkpoint_ablation.py`). Not a measure of the tail-swap effect.
 
 ### Task 10: Build dataset + column audit
 **Files:** `features/build.py`, `src/flightdelay/audit.py`, `scripts/build_dataset.py` (stage `features`), `tests/test_build_and_audit.py`
 **Interfaces — Produces:** `build_features(flights, weather, cfg, checkpoint_h: float) -> DataFrame` = meta columns `META_COLS = [flight_id, sched_dep_utc, origin, late, dep_delay_min]` + all `g1_…g5_` columns, for target rows. Saved as `data/processed/features_T{h}h.parquet`. `feature_groups(df) -> dict[str, list[str]]` by prefix. `CAT_COLS = [g1_carrier, g1_origin, g1_dest]`. `COLUMN_AUDIT: list[AuditRow(column, source, audit_type, justification)]` covers every raw BTS column (including excluded outcome-like ones) and every feature. `write_audit_table(path)` → `reports/tables/column_audit.{csv,md}`.
 - [ ] Tests: `test_every_feature_is_audited`. `test_no_outcome_like_in_features` (audit_type `outcome-like` ∩ feature cols = ∅). `test_meta_not_in_features`. `test_end_to_end_leak` (synthetic flights; corrupt every event after T for each target, rebuild, and assert features are unchanged). **This is the key leak test.**
 - [ ] Implement, pass, commit. Run both checkpoints on the real data. Record the row counts.
+- **Column audit (as built):** `src/flightdelay/audit.py`, with four types: `known-in-advance / observed-by-T / static / outcome-like` (`static` = reference data, or statistics fitted on dev data only and frozen for test). `column_audit() -> list[AuditRow]` replaces the `COLUMN_AUDIT` constant, because group rows are read fresh from each builder module: every group defines `GX_AUDIT_ROWS` (AuditRow or `(column, source, audit_type, justification)` tuples, columns prefixed `gX_`) in its builder module, and `audit.py` collects them. `unaudited(cols)` and `outcome_like(cols)` back `test_every_feature_is_audited` and `test_no_outcome_like_in_features`. `python -m flightdelay.audit` regenerates `reports/tables/column_audit.{csv,md}`.
 
 ### Task 11: Models, search spaces, metrics, CV runner
 **Files:** `models/registry.py`, `models/spaces.py`, `evaluate.py`, tests.
@@ -168,7 +170,7 @@ docs/brief/  docs/superpowers/{specs,plans}/  data/ (git-ignored) data/MANIFEST.
 ---
 
 ## Team workflow (decided by owner): build-by-owner, review-by-peer
-- Each member builds their own tasks with their own AI agent (e.g. Claude Code running `superpowers:executing-plans` on just their tasks). They work on a branch `task-NN-short-name` and open a PR to `main`.
+- Each member builds their own tasks with their own AI agent (e.g. Claude Code running `superpowers:executing-plans` on just their tasks). They work on a branch named after the feature it adds, `feature/<what-it-adds>` (e.g. `feature/time-split`, `feature/g1-schedule-features`, `feature/bts-download`, `feature/boosting-models`) — never `task-NN` and open a PR to `main`.
 - **Another member reviews every PR** (pairs below). The reviewer checks the task's tests and Interfaces block against this plan. They must be able to explain the code, since that's viva prep. Merge only after approval plus green CI.
 - Task 0 adds GitHub Actions running `pytest` on every PR, plus branch protection on `main` (1 approving review required).
 - Interfaces blocks are the contract between people. Changing one means telling the consumers and updating this plan in the same PR.
