@@ -1,7 +1,8 @@
 """Construct fresh estimators so fitted parameters cannot cross validation folds."""
 
 import numpy as np
-from sklearn.base import BaseEstimator, ClassifierMixin
+import pandas as pd
+from sklearn.base import BaseEstimator, ClassifierMixin, TransformerMixin
 from sklearn.decomposition import PCA
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
@@ -74,6 +75,33 @@ def _gradient_boosting(params, seed):
     return _tree_pipeline(GradientBoostingClassifier(random_state=seed, **params))
 
 
+class _NativeCategories(TransformerMixin, BaseEstimator):
+    """Use training category codes on later rows, with unseen categories treated as missing."""
+
+    def fit(self, X, y=None):
+        self.categories_ = {
+            column: pd.Categorical(X[column]).remove_unused_categories().categories
+            for column in _categorical(X)
+        }
+        return self
+
+    def transform(self, X):
+        check_is_fitted(self, "categories_")
+        return X.assign(**{
+            column: pd.Categorical.from_codes(categories.get_indexer(X[column]), categories=categories)
+            for column, categories in self.categories_.items()
+        })
+
+
+def _xgboost(params, seed):
+    from xgboost import XGBClassifier
+
+    return Pipeline([
+        ("preprocess", _NativeCategories()),
+        ("model", XGBClassifier(tree_method="hist", enable_categorical=True, random_state=seed, **params)),
+    ])
+
+
 def _linear_preprocessor():
     numeric = Pipeline([("impute", SimpleImputer(strategy="median", add_indicator=True)),
                         ("scale", StandardScaler())])
@@ -106,6 +134,7 @@ MODEL_BUILDERS = {
     "pca_logreg": _pca_logreg,
     "adaboost": _adaboost,
     "sklearn_gb": _gradient_boosting,
+    "xgboost": _xgboost,
 }
 MODEL_NAMES = list(MODEL_BUILDERS)
 

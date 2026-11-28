@@ -70,6 +70,43 @@ def test_sklearn_boosting_uses_tuned_parameters_and_congestion(features, name, e
     np.testing.assert_allclose(model.predict_proba(future).sum(axis=1), [1, 1])
 
 
+def test_xgboost_uses_congestion_and_training_airport_categories(features):
+    from optuna.trial import FixedTrial
+
+    from flightdelay.models.spaces import SEARCH_SPACES
+
+    tuned = {"n_estimators": 100, "learning_rate": 0.1, "max_depth": 4,
+             "subsample": 0.8, "colsample_bytree": 0.9}
+    params = SEARCH_SPACES["xgboost"](FixedTrial(tuned))
+    model = build_model("xgboost", params, seed=17)
+    late = np.arange(len(features)) % 2
+    training = features.assign(
+        g1_origin=pd.Categorical(features["g1_origin"], categories=["ORD", "ATL", "PHX"]),
+        g3_overdue_now=3 * late,
+    )
+    model.fit(training, late)
+
+    future = features.iloc[[0, 0, 0, 0]].assign(
+        g1_origin=pd.Categorical(["ORD", "ORD", "PHX", None], categories=["PHX", "ATL", "ORD"]),
+        g1_distance=np.nan,
+        g3_overdue_now=[0, 3, 3, 3],
+    )
+    training_airports = model["preprocess"].transform(training)["g1_origin"]
+    future_airports = model["preprocess"].transform(future)["g1_origin"]
+    assert set(training_airports.cat.categories) == {"ATL", "ORD"}
+    assert future_airports.cat.categories.equals(training_airports.cat.categories)
+    assert future_airports.iloc[:2].tolist() == ["ORD", "ORD"]
+    assert future_airports.iloc[2:].isna().all()
+
+    classifier = model["model"]
+    assert {key: classifier.get_params()[key] for key in tuned} == tuned
+    assert classifier.random_state == 17
+    booster = classifier.get_booster()
+    assert booster.feature_types[booster.feature_names.index("g1_origin")] == "c"
+    np.testing.assert_array_equal(model.predict(future), [0, 1, 1, 1])
+    np.testing.assert_allclose(model.predict_proba(future).sum(axis=1), 1)
+
+
 def test_logreg_scaler_uses_training_rows_only(features):
     model = build_model("logreg", {}, 0)
     model.fit(features, np.arange(len(features)) % 2)

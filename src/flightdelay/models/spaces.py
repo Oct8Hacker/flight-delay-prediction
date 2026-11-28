@@ -63,3 +63,16 @@ def _gradient_boosting(trial):
 
 
 SEARCH_SPACES["sklearn_gb"] = _gradient_boosting
+
+
+def _xgboost(trial):
+    return {
+        "n_estimators": trial.suggest_int("n_estimators", 100, 400, step=50),
+        "learning_rate": trial.suggest_float("learning_rate", 0.02, 0.2, log=True),
+        "max_depth": trial.suggest_int("max_depth", 3, 8),
+        "subsample": trial.suggest_float("subsample", 0.7, 1.0),
+        "colsample_bytree": trial.suggest_float("colsample_bytree", 0.7, 1.0),
+    }
+
+
+SEARCH_SPACES["xgboost"] = _xgboost
