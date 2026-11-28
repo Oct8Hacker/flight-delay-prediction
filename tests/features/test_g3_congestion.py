@@ -16,10 +16,10 @@ def schedule():
         (4, "ORD", "PHX", "13:15", "14:00", None, None, False),
         (5, "ORD", "PHX", "16:45", None, None, None, True),
         (6, "LAX", "PHX", "15:00", "16:40", None, None, False),
-        (7, "PHX", "ORD", None, None, "15:55", "16:00", False),
-        (8, "PHX", "ORD", None, None, "16:35", "17:00", False),
-        (9, "PHX", "ORD", None, None, "16:00", "17:01", False),
-        (10, "PHX", "BOS", None, None, "16:00", "16:30", False),
+        (7, "PHX", "ORD", "13:00", "13:05", "15:55", "16:00", False),
+        (8, "PHX", "ORD", "13:40", "14:05", "16:35", "17:00", False),
+        (9, "PHX", "ORD", "13:05", "14:06", "16:00", "17:01", False),
+        (10, "PHX", "BOS", "12:00", "12:30", "16:00", "16:30", False),
     ]
     table = pd.DataFrame(rows, columns=["flight_id", "origin", "dest", *TIME_COLUMNS, "cancelled"])
     for column in TIME_COLUMNS:
@@ -53,6 +53,29 @@ def test_g3_arrival_share_uses_observed_arrivals_at_target_origin(schedule):
                          "g3_mean_delay_last3h", "g3_late_share_last3h"]].isna().all()
     assert result.filter(like="asof__").shape[1] == 5
     assert result.filter(like="asof__").eq(CHECKPOINT).all().all()
+
+
+@pytest.mark.parametrize(("scheduled_departure", "actual_departure"), [
+    ("2024-05-10 14:00Z", "2024-05-10 17:05Z"),
+    ("2024-05-10 14:00Z", None),
+    ("2024-05-10 17:05Z", "2024-05-10 14:00Z"),
+    (None, "2024-05-10 14:00Z"),
+])
+def test_g3_arrivals_require_a_valid_prior_departure(schedule, scheduled_departure, actual_departure):
+    from flightdelay.features.congestion import build_g3_congestion
+
+    # Flight 8 is a valid late arrival. Flight 7 appears on time, but either
+    # its scheduled or its actual chronology is missing or impossible.
+    arrivals = schedule.loc[schedule["flight_id"].isin([7, 8])].copy()
+    suspect = arrivals["flight_id"].eq(7)
+    arrivals.loc[suspect, "sched_dep_utc"] = pd.to_datetime(scheduled_departure, utc=True)
+    arrivals.loc[suspect, "actual_dep_utc"] = pd.to_datetime(actual_departure, utc=True)
+    targets = pd.DataFrame({"flight_id": [100], "origin": ["ORD"]})
+    checkpoints = pd.Series(CHECKPOINT, index=targets.index)
+
+    result = build_g3_congestion(targets, arrivals, checkpoints)
+
+    assert result.iloc[0]["g3_dest_arr_late_share_last3h"] == 1.0
 
 
 def test_g3_excludes_the_target_flights_own_departure(schedule):
@@ -136,7 +159,9 @@ def test_g3_matches_naive_filtering():
         at_origin = others["origin"].eq(target["origin"])
         dep = others.loc[at_origin & others["actual_dep_utc"].between(start, T, inclusive="right")]
         arr = others.loc[others["dest"].eq(target["origin"])
-                         & others["actual_arr_utc"].between(start, T, inclusive="right")]
+                         & others["actual_arr_utc"].between(start, T, inclusive="right")
+                         & others["sched_dep_utc"].le(others["sched_arr_utc"])
+                         & others["actual_dep_utc"].le(others["actual_arr_utc"])]
         overdue = (at_origin & others["sched_dep_utc"].between(start, T, inclusive="left")
                    & (others["actual_dep_utc"].isna() | others["actual_dep_utc"].gt(T)))
         np.testing.assert_allclose(

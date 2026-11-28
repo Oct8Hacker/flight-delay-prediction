@@ -18,9 +18,10 @@ G3_AUDIT_ROWS = [
         "observed-by-T", "Share of those observed departures delayed by at least the late threshold.",
     ),
     (
-        "g3_dest_arr_late_share_last3h", "BTS raw schedule: destination and arrival times",
+        "g3_dest_arr_late_share_last3h", "BTS raw schedule: destination and gate times",
         "observed-by-T", "Share of other arrivals at the target origin in (T - window, T] "
-        "delayed by at least the late threshold.",
+        "delayed by at least the late threshold. Scheduled and actual departures must "
+        "each be at or before their respective arrivals.",
     ),
     (
         "g3_overdue_now", "BTS raw schedule: origin and departure times",
@@ -42,7 +43,13 @@ def _recent_events(targets, schedule, starts, ends, event, late_threshold_min):
     scheduled_column = f"sched_{event}_utc"
     actual_column = f"actual_{event}_utc"
     columns = ["flight_id", airport_column, scheduled_column, actual_column]
-    observed = schedule[columns].dropna(subset=[scheduled_column, actual_column])
+    if event == "arr":
+        # An arrival is usable only if the departure had already been observed.
+        valid_schedule = schedule["sched_dep_utc"].le(schedule[scheduled_column])
+        departed_by_arrival = schedule["actual_dep_utc"].le(schedule[actual_column])
+        observed = schedule.loc[valid_schedule & departed_by_arrival, columns]
+    else:
+        observed = schedule[columns].dropna(subset=[scheduled_column, actual_column])
     by_airport = observed.groupby(airport_column, observed=True)
     target_ids = targets["flight_id"].to_numpy()
     totals = {"count": np.zeros(len(targets), dtype=np.int64),
@@ -129,6 +136,7 @@ def build_g3_congestion(
 
     The raw schedule supplies stable flight IDs and UTC event times. A recorded
     departure or arrival can count even if the leg later cancelled or diverted.
+    Arrival records need a valid scheduled and actual event order.
     Observed events use (T - window, T]. Overdue flights use scheduled times in
     [T - window, T) and count until an actual departure is observed. Delay
     summaries are missing when there are no eligible events.

@@ -122,7 +122,7 @@ _To be filled by the G1 owner: add `G1_AUDIT_ROWS` to `src/flightdelay/features/
 | `g3_deps_last3h` | observed-by-T | Count other departures from the target origin in (T - window, T]. | BTS raw schedule: origin and actual departure |
 | `g3_mean_delay_last3h` | observed-by-T | Average the signed delays of those observed departures. | BTS raw schedule: scheduled and actual departure |
 | `g3_late_share_last3h` | observed-by-T | Share of those observed departures delayed by at least the late threshold. | BTS raw schedule: scheduled and actual departure |
-| `g3_dest_arr_late_share_last3h` | observed-by-T | Share of other arrivals at the target origin in (T - window, T] delayed by at least the late threshold. | BTS raw schedule: destination and arrival times |
+| `g3_dest_arr_late_share_last3h` | observed-by-T | Share of other arrivals at the target origin in (T - window, T] delayed by at least the late threshold. Scheduled and actual departures must each be at or before their respective arrivals. | BTS raw schedule: destination and gate times |
 | `g3_overdue_now` | observed-by-T | Count other flights at the target origin scheduled in [T - window, T) with no observed departure by T. The final cancellation flag is not used. | BTS raw schedule: origin and departure times |
 
 ## G4 Weather
