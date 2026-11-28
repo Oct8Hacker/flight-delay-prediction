@@ -1,3 +1,4 @@
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -50,7 +51,7 @@ def test_g3_arrival_share_uses_observed_arrivals_at_target_origin(schedule):
     assert result.at[8, "g3_deps_last3h"] == 0
     assert result.loc[8, ["g3_dest_arr_late_share_last3h",
                          "g3_mean_delay_last3h", "g3_late_share_last3h"]].isna().all()
-    assert result.filter(like="asof__").shape[1] == 4
+    assert result.filter(like="asof__").shape[1] == 5
     assert result.filter(like="asof__").eq(CHECKPOINT).all().all()
 
 
@@ -80,3 +81,67 @@ def test_g3_uses_supplied_window_and_late_threshold(schedule):
     assert row["g3_mean_delay_last3h"] == 25
     assert row["g3_late_share_last3h"] == 0.0
     assert row["g3_dest_arr_late_share_last3h"] == 0.0
+
+
+def test_g3_overdue_counts_scheduled_legs_until_they_depart(schedule):
+    from flightdelay.features.congestion import build_g3_congestion
+
+    targets = pd.DataFrame({"flight_id": [100, 101], "origin": ["ORD", "ORD"]})
+    checkpoints = pd.Series([CHECKPOINT, CHECKPOINT + pd.Timedelta(minutes=1)])
+    result = build_g3_congestion(targets, schedule, checkpoints)
+
+    # The late flight and the unobserved flight count at 17:00. The late flight
+    # stops counting when its actual departure becomes visible at 17:01.
+    assert result["g3_overdue_now"].tolist() == [2, 1]
+    assert result["asof__g3_overdue_now"].tolist() == checkpoints.tolist()
+    schedule["cancelled"] = ~schedule["cancelled"]
+    assert build_g3_congestion(targets, schedule, checkpoints)["g3_overdue_now"].tolist() == [2, 1]
+
+
+def test_g3_overdue_respects_scheduled_window_and_airport(schedule):
+    from flightdelay.features.congestion import build_g3_congestion
+
+    events = schedule.loc[[4] * 6].reset_index(drop=True)
+    events["flight_id"] = [11, 12, 13, 14, 15, 16]
+    events["origin"] = ["ORD", "ORD", "ORD", "ORD", "ORD", "LAX"]
+    events["sched_dep_utc"] = pd.to_datetime([
+        "2024-05-10 13:59Z", "2024-05-10 14:00Z", "2024-05-10 17:00Z",
+        "2024-05-10 16:50Z", "2024-05-10 16:45Z", "2024-05-10 16:45Z",
+    ])
+    events.loc[3, "actual_dep_utc"] = pd.Timestamp("2024-05-10 16:49Z")
+    events.loc[4, "actual_dep_utc"] = CHECKPOINT
+    targets = pd.DataFrame({"flight_id": [100, 12, 101], "origin": ["ORD", "ORD", "LAX"]})
+    checkpoints = pd.Series(CHECKPOINT, index=targets.index)
+
+    # At ORD, only the unobserved flight at the exact lower bound qualifies.
+    # A target's own flight ID never contributes, even with this synthetic T.
+    assert build_g3_congestion(targets, events, checkpoints)["g3_overdue_now"].tolist() == [1, 0, 1]
+    shorter = build_g3_congestion(targets, events, checkpoints, window_h=2)
+    assert shorter["g3_overdue_now"].tolist() == [0, 0, 1]
+
+
+def test_g3_matches_naive_filtering():
+    from flightdelay.features.congestion import build_g3_congestion
+    from tests.fixtures.synthetic import make_synthetic_flights
+
+    schedule = make_synthetic_flights(n_days=4, n_airports=4, n_tails=8)
+    targets = schedule.sample(12, random_state=17)
+    schedule = schedule.sample(frac=1, random_state=42)
+    checkpoints = targets["sched_dep_utc"] - pd.Timedelta(hours=1)
+    result = build_g3_congestion(targets, schedule, checkpoints)
+    for idx, target in targets.iterrows():
+        T = checkpoints.at[idx]
+        start = T - pd.Timedelta(hours=3)
+        others = schedule.loc[schedule["flight_id"].ne(target["flight_id"])]
+        at_origin = others["origin"].eq(target["origin"])
+        dep = others.loc[at_origin & others["actual_dep_utc"].between(start, T, inclusive="right")]
+        arr = others.loc[others["dest"].eq(target["origin"])
+                         & others["actual_arr_utc"].between(start, T, inclusive="right")]
+        overdue = (at_origin & others["sched_dep_utc"].between(start, T, inclusive="left")
+                   & (others["actual_dep_utc"].isna() | others["actual_dep_utc"].gt(T)))
+        np.testing.assert_allclose(
+            result.loc[idx, ["g3_deps_last3h", "g3_mean_delay_last3h", "g3_late_share_last3h",
+                             "g3_dest_arr_late_share_last3h", "g3_overdue_now"]].to_numpy(dtype=float),
+            [len(dep), dep["dep_delay_min"].mean(), dep["dep_delay_min"].ge(15).mean(),
+             arr["arr_delay_min"].ge(15).mean(), overdue.sum()],
+        )

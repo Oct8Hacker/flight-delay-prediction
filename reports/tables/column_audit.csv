@@ -80,3 +80,4 @@ G3 Congestion,g3_deps_last3h,BTS raw schedule: origin and actual departure,obser
 G3 Congestion,g3_mean_delay_last3h,BTS raw schedule: scheduled and actual departure,observed-by-T,Average the signed delays of those observed departures.
 G3 Congestion,g3_late_share_last3h,BTS raw schedule: scheduled and actual departure,observed-by-T,Share of those observed departures delayed by at least the late threshold.
 G3 Congestion,g3_dest_arr_late_share_last3h,BTS raw schedule: destination and arrival times,observed-by-T,"Share of other arrivals at the target origin in (T - window, T] delayed by at least the late threshold."
+G3 Congestion,g3_overdue_now,BTS raw schedule: origin and departure times,observed-by-T,"Count other flights at the target origin scheduled in [T - window, T) with no observed departure by T. The final cancellation flag is not used."
