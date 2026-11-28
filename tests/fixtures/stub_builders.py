@@ -50,7 +50,7 @@ G1_AUDIT_ROWS = [(c, "stub: schedule", "known-in-advance", "stub")
                            "g1_sched_block_min", "g1_hour_local"]]
 
 
-def build_g2_history(targets, flights, T):
+def build_g2_history(targets, flights, T, *, cfg=None):
     """Network late rate over flights that departed before floor_day(T)."""
     done = flights.dropna(subset=["actual_dep_utc"]).sort_values("actual_dep_utc")
     dep = _ns(done["actual_dep_utc"])

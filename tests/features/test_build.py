@@ -103,12 +103,15 @@ def test_default_target_airports_come_from_config_file(stubs, flights, weather, 
 def test_T_is_checkpoint_hours_before_departure(flights, weather, cfg, monkeypatch):
     seen = {}
 
-    def spy(targets, flights_, T):
+    def spy(targets, flights_, T, *, cfg):
+        seen["cfg"] = cfg
         seen["delta"] = (targets["sched_dep_utc"] - T).unique().tolist()
-        return build_g2_history(targets, flights_, T)
+        return build_g2_history(targets, flights_, T, cfg=cfg)
 
     install_stubs(monkeypatch, G2=(spy, [("g2_rate_network", "s", "observed-by-T", "spy")]))
-    _build(flights, weather, cfg, h=0.5)
+    custom = replace(cfg, dev_end=pd.Timestamp("2024-04-27 23:59:59Z"))
+    _build(flights, weather, custom, h=0.5)
+    assert seen["cfg"] is custom
     assert seen["delta"] == [pd.Timedelta(minutes=30)]
 
 
@@ -194,8 +197,8 @@ def test_wrong_prefix_is_refused(flights, weather, cfg, monkeypatch):
 
 def test_missing_asof_stamps_are_refused(flights, weather, cfg, monkeypatch):
     """What happens today to a builder without stamps (e.g. G2 in its current PR)."""
-    def unstamped(targets, flights_, T):
-        return build_g2_history(targets, flights_, T).drop(columns=asof_col("g2_rate_network"))
+    def unstamped(targets, flights_, T, *, cfg):
+        return build_g2_history(targets, flights_, T, cfg=cfg).drop(columns=asof_col("g2_rate_network"))
 
     install_stubs(monkeypatch, G2=(unstamped, [("g2_rate_network", "s", "observed-by-T", "x")]))
     with pytest.raises(LeakError, match=r"(?s)G2.*missing as-of column"):
