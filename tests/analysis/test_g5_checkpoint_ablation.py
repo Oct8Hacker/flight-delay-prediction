@@ -2,7 +2,7 @@
 
 The ablation trains the same classifier with and without the ``g5_`` columns at every
 checkpoint and reports the gain. These tests pin down what makes the comparison fair:
-a time-ordered split with a gap, identical feature sets apart from G5, fitting only on
+the project's time split (latest rolling-origin fold, development rows only), identical feature sets apart from G5, fitting only on
 the training split, and paired mean +/- std over seeds.
 """
 import numpy as np
@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 
 from flightdelay.config import load_config
+from flightdelay.split import make_splits
 from scripts.analysis import g5_checkpoint_ablation as abl
 from tests.fixtures.stub_builders import install_stubs
 from tests.fixtures.synthetic import _AIRPORTS, make_synthetic_flights, make_synthetic_weather
@@ -22,8 +23,9 @@ def cfg():
     return load_config()
 
 
-def _table(n=400, seed=0, start="2024-03-01", days=20):
-    """A small feature table shaped like build_features output."""
+def _table(n=400, seed=0, start="2024-03-01", days=61):
+    """A small feature table shaped like build_features output. The default spans March and
+    April 2024, so the latest fold (validate on April) has training rows."""
     rng = np.random.default_rng(seed)
     t0 = pd.Timestamp(start, tz="UTC")
     sched = t0 + pd.to_timedelta(np.sort(rng.uniform(0, days * 24, n)), unit="h")
@@ -49,14 +51,17 @@ def test_checkpoints_come_from_config(cfg):
 # ---------------------------------------------------------------- split and feature sets
 
 
-def test_time_split_orders_train_before_val_with_gap():
+def test_latest_fold_is_the_project_split_last_fold(cfg):
     df = _table().sample(frac=1, random_state=0)  # order must not depend on row order
-    train, val = abl.time_split(df, val_frac=0.25, gap_days=1)
+    train, val = abl.latest_fold(df, cfg)
+    train_idx, val_idx = make_splits(df, cfg).folds[-1]
+    assert train.index.equals(df.index[train_idx]) and val.index.equals(df.index[val_idx])
     assert len(train) and len(val)
-    assert train["sched_dep_utc"].max() + pd.Timedelta(days=1) <= val["sched_dep_utc"].min()
+    month = pd.Timestamp(cfg.val_months[-1], tz="UTC")
+    assert val["sched_dep_utc"].min() >= month
+    assert val["sched_dep_utc"].max() < month + pd.offsets.MonthBegin()
+    assert train["sched_dep_utc"].max() < month - pd.Timedelta(days=cfg.fold_gap_days)
     assert set(train["flight_id"]).isdisjoint(val["flight_id"])
-    # the validation block is the last ~quarter of the time range
-    assert 0.15 < len(val) / len(df) < 0.35
 
 
 def test_feature_sets_differ_by_exactly_g5():
@@ -76,18 +81,18 @@ def test_feature_sets_refuse_table_without_g5():
 # ---------------------------------------------------------------- the classifier
 
 
-def test_fit_and_score_returns_both_metrics_in_range():
+def test_fit_and_score_returns_both_metrics_in_range(cfg):
     df = _table()
-    train, val = abl.time_split(df, val_frac=0.25, gap_days=1)
+    train, val = abl.latest_fold(df, cfg)
     cols, _ = abl.feature_sets(df)
     s = abl.fit_and_score(train[cols], train["late"], val[cols], val["late"], seed=0)
     assert set(s) == {"roc_auc", "pr_auc"}
     assert 0.5 < s["roc_auc"] <= 1 and 0 < s["pr_auc"] <= 1  # g5 column is informative
 
 
-def test_fit_and_score_is_deterministic_per_seed():
+def test_fit_and_score_is_deterministic_per_seed(cfg):
     df = _table()
-    train, val = abl.time_split(df, val_frac=0.25, gap_days=1)
+    train, val = abl.latest_fold(df, cfg)
     cols, _ = abl.feature_sets(df)
     args = (train[cols], train["late"], val[cols], val["late"])
     assert abl.fit_and_score(*args, seed=1) == abl.fit_and_score(*args, seed=1)
@@ -115,7 +120,7 @@ def test_fit_and_score_refuses_single_class_validation():
 # ---------------------------------------------------------------- one checkpoint
 
 
-def test_ablate_checkpoint_calls_fit_with_and_without_g5_per_seed():
+def test_ablate_checkpoint_calls_fit_with_and_without_g5_per_seed(cfg):
     df = _table()
     calls = []
 
@@ -123,8 +128,7 @@ def test_ablate_checkpoint_calls_fit_with_and_without_g5_per_seed():
         calls.append((tuple(X_tr.columns), tuple(X_va.columns), seed, X_tr.index, X_va.index))
         return {"roc_auc": 0.6 + 0.1 * any(c.startswith("g5_") for c in X_tr), "pr_auc": 0.3}
 
-    runs = abl.ablate_checkpoint(df, 6, seeds=[0, 1, 2], dev_end=load_config().dev_end, gap_days=1,
-                                 fit=fake_fit)
+    runs = abl.ablate_checkpoint(df, 6, seeds=[0, 1, 2], cfg=cfg, fit=fake_fit)
     assert len(calls) == 6
     assert sorted(c[2] for c in calls) == [0, 0, 1, 1, 2, 2]
     for tr_cols, va_cols, *_ in calls:
@@ -144,8 +148,8 @@ def test_ablate_checkpoint_calls_fit_with_and_without_g5_per_seed():
 
 
 def test_ablation_never_trains_or_validates_after_dev_end(cfg):
-    # 40 days around dev_end (2024-04-30 23:59:59Z): about a third of the rows are test-period
-    df = _table(n=900, start="2024-04-04", days=40)
+    # 2024-03-20 to 2024-05-20, across dev_end (2024-04-30 23:59:59Z), the gap day and into test
+    df = _table(n=900, start="2024-03-20", days=61)
     test_rows = df["sched_dep_utc"] > cfg.dev_end
     assert test_rows.any() and (~test_rows).any()
     seen = []
@@ -154,14 +158,14 @@ def test_ablation_never_trains_or_validates_after_dev_end(cfg):
         seen.append((X_tr.index, X_va.index))
         return {"roc_auc": 0.5, "pr_auc": 0.5}
 
-    runs = abl.ablate_checkpoint(df, 6, seeds=[0, 1], dev_end=cfg.dev_end,
-                                 gap_days=cfg.fold_gap_days, val_frac=0.2, fit=spy)
-    dev = df.loc[~test_rows].sort_values("sched_dep_utc")
+    runs = abl.ablate_checkpoint(df, 6, seeds=[0, 1], cfg=cfg, fit=spy)
+    dev = df.loc[~test_rows]
+    april = dev.index[dev["sched_dep_utc"] >= pd.Timestamp(cfg.val_months[-1], tz="UTC")]
     for tr_idx, va_idx in seen:
         used = df.loc[tr_idx.union(va_idx), "sched_dep_utc"]
         assert used.max() <= cfg.dev_end, "a training or validation row is after dev_end"
-        # validation = the last 20% of the development rows, training ends a gap before it
-        assert va_idx.sort_values().equals(dev.index[int(len(dev) * 0.8):].sort_values())
+        # validation = every development row in the last validation month
+        assert va_idx.sort_values().equals(april.sort_values())
         gap = df.loc[va_idx, "sched_dep_utc"].min() - df.loc[tr_idx, "sched_dep_utc"].max()
         assert gap > pd.Timedelta(days=cfg.fold_gap_days)
     assert runs["n_train"].iloc[0] + runs["n_val"].iloc[0] <= len(dev)
@@ -170,7 +174,7 @@ def test_ablation_never_trains_or_validates_after_dev_end(cfg):
 def test_ablation_refuses_a_table_with_no_development_rows(cfg):
     df = _table(start="2024-05-02", days=10)
     with pytest.raises(ValueError, match="development"):
-        abl.ablate_checkpoint(df, 6, seeds=[0], dev_end=cfg.dev_end, fit=lambda *a: {})
+        abl.ablate_checkpoint(df, 6, seeds=[0], cfg=cfg, fit=lambda *a: {})
 
 
 # ---------------------------------------------------------------- summary
@@ -222,14 +226,16 @@ def test_format_table_shows_mean_plus_minus_std():
 
 def test_run_on_synthetic_data_writes_csv_and_plot(cfg, tmp_path, monkeypatch):
     install_stubs(monkeypatch)
-    # 2024-04-20 to 2024-05-09: the last nine days are test period and must be left out
-    flights = make_synthetic_flights(n_days=20, start="2024-04-20")
+    # 2024-03-24 to 2024-05-07: training Mar 24-30, validation April, the gap day and the
+    # last six days (test period) are left out
+    flights = make_synthetic_flights(n_days=45, start="2024-03-24")
     weather = make_synthetic_weather(flights)
     summary, runs = abl.run(flights, weather, cfg, tz=_AIRPORTS, target_airports=TARGET_AIRPORTS,
                             seeds=[0, 1, 2])
     dev_targets = flights["origin"].isin(TARGET_AIRPORTS) & (flights["sched_dep_utc"] <= cfg.dev_end)
+    val_targets = dev_targets & (flights["sched_dep_utc"] >= pd.Timestamp(cfg.val_months[-1], tz="UTC"))
     assert (runs["n_train"] + runs["n_val"] <= dev_targets.sum()).all()
-    assert runs["n_val"].eq(int(dev_targets.sum()) - int(dev_targets.sum() * 0.8)).all()
+    assert runs["n_val"].eq(int(val_targets.sum())).all()
     assert summary["checkpoint_h"].tolist() == [12, 6, 3, 1, 0.5]
     assert len(runs) == 5 * 3 * 2
     for m in ["roc_auc", "pr_auc"]:

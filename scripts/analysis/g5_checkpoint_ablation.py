@@ -2,7 +2,7 @@
 
 For every checkpoint in the config (``checkpoint_hours`` + ``time_curve_hours``), build the
 feature table with ``build_features``, train the same classifier with and without the
-``g5_`` columns on a time-ordered train/validation split, and report ROC-AUC and PR-AUC with
+``g5_`` columns on the project's latest rolling-origin fold, and report ROC-AUC and PR-AUC with
 and without G5 and the gain, as mean ± std over the configured seeds.
 
 What it shows: the value of aircraft-rotation information against lead time. The earlier
@@ -10,11 +10,13 @@ the checkpoint, the less of the aircraft's day has happened by T, so G5 has less
 curve shows how quickly that value builds as departure approaches.
 
 Protocol:
-- **Development data only.** Before the split, only flights with ``sched_dep_utc <=
-  cfg.dev_end`` are kept, so the test period (May–June 2024) is never trained, validated or
-  looked at. This is an analysis for the report, not a test-set result.
-- Split those by time on ``sched_dep_utc``: the last ``val_frac`` (20%) of the development
-  flights validate, and everything scheduled more than ``fold_gap_days`` before them trains.
+- **The project split** (``flightdelay.split.make_splits``). Only development rows are used
+  (``window_start <= sched_dep_utc <= dev_end``): the gap day and the test period (May–June
+  2024) are never trained, validated or looked at. This is an analysis for the report, not a
+  test-set result.
+- Train/validation is the latest rolling-origin fold: validate on the last month in
+  ``val_months`` (2024-04), train on every development flight scheduled more than
+  ``fold_gap_days`` before that month starts. It is the same fold the model CV ends on.
   Nothing is fitted on validation rows (no early stopping, no encoders, no thresholds).
 - Seeds change only the model's randomness (row and column subsampling). The split is fixed,
   so the std is model variance, not data variance.
@@ -27,7 +29,7 @@ pipeline without touching the rest.
 Usage::
 
     python -m scripts.analysis.g5_checkpoint_ablation               # real data in data/interim
-    python -m scripts.analysis.g5_checkpoint_ablation --synthetic   # synthetic data, G1-G4 stand-ins
+    python -m scripts.analysis.g5_checkpoint_ablation --synthetic   # synthetic data, G3/G4 stand-ins
 
 (run from the repo root; ``-m`` puts the root on the path, which ``--synthetic`` needs for
 ``tests.fixtures``.)
@@ -44,6 +46,7 @@ import pandas as pd
 
 from flightdelay.config import DEFAULT_CONFIG, REPO_ROOT, Config, load_config
 from flightdelay.features.build import META_COLS, build_features
+from flightdelay.split import make_splits
 
 FitAndScore = Callable[[pd.DataFrame, pd.Series, pd.DataFrame, pd.Series, int], dict[str, float]]
 
@@ -58,24 +61,18 @@ def checkpoints(cfg: Config) -> list[float]:
     return sorted(set(cfg.checkpoint_hours) | set(cfg.time_curve_hours), reverse=True)
 
 
-def development_rows(df: pd.DataFrame, dev_end: pd.Timestamp) -> pd.DataFrame:
-    """The rows scheduled on or before ``dev_end``; the test period is dropped."""
-    dev = df.loc[df["sched_dep_utc"] <= dev_end]
-    if dev.empty:
-        raise ValueError(f"no development rows (sched_dep_utc <= {dev_end})")
-    return dev
-
-
-def time_split(df: pd.DataFrame, val_frac: float = 0.2, gap_days: float = 1
-               ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Validation = flights from the cutoff on (the last ``val_frac`` of the rows by
-    ``sched_dep_utc``); training = flights scheduled before ``cutoff - gap_days``."""
-    order = df.sort_values("sched_dep_utc", kind="stable")
-    cutoff = order["sched_dep_utc"].iloc[int(len(order) * (1 - val_frac))]
-    train = order.loc[order["sched_dep_utc"] < cutoff - pd.Timedelta(days=gap_days)]
-    val = order.loc[order["sched_dep_utc"] >= cutoff]
+def latest_fold(df: pd.DataFrame, cfg: Config) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(train, validation) rows of the last rolling-origin fold of ``make_splits``: validation
+    = development flights in the last ``val_months`` month, training = development flights
+    scheduled more than ``fold_gap_days`` before it. Gap-day and test rows are in neither."""
+    splits = make_splits(df, cfg)
+    if not len(splits.dev_idx):
+        raise ValueError(f"no development rows ({cfg.window_start} <= sched_dep_utc <= {cfg.dev_end})")
+    train_idx, val_idx = splits.folds[-1]
+    train, val = df.iloc[train_idx], df.iloc[val_idx]
     if train.empty or val.empty:
-        raise ValueError(f"empty split: {len(train)} train / {len(val)} validation rows")
+        raise ValueError(f"empty split: {len(train)} train / {len(val)} validation rows "
+                         f"(validation month {cfg.val_months[-1]})")
     return train, val
 
 
@@ -116,11 +113,10 @@ def fit_and_score(X_train: pd.DataFrame, y_train: pd.Series, X_val: pd.DataFrame
 
 
 def ablate_checkpoint(df: pd.DataFrame, checkpoint_h: float, seeds: Sequence[int], *,
-                      dev_end: pd.Timestamp, gap_days: float = 1, val_frac: float = 0.2,
-                      fit: FitAndScore = fit_and_score) -> pd.DataFrame:
+                      cfg: Config, fit: FitAndScore = fit_and_score) -> pd.DataFrame:
     """One row per (seed, with/without G5) for one checkpoint's feature table, trained and
-    validated on development rows only (``sched_dep_utc <= dev_end``)."""
-    train, val = time_split(development_rows(df, dev_end), val_frac=val_frac, gap_days=gap_days)
+    validated on the latest fold of the project split (development rows only)."""
+    train, val = latest_fold(df, cfg)
     with_g5, without_g5 = feature_sets(df)
     rows = []
     for seed in seeds:
@@ -208,7 +204,7 @@ def plot_gain(summary: pd.DataFrame, path: Path, title_note: str = "") -> Path:
 def run(flights: pd.DataFrame, weather: pd.DataFrame, cfg: Config, *, tz: Mapping[str, str],
         schedule: pd.DataFrame | None = None, target_airports: Sequence[str] | None = None,
         seeds: Sequence[int] | None = None, hours: Sequence[float] | None = None,
-        val_frac: float = 0.2, fit: FitAndScore = fit_and_score
+        fit: FitAndScore = fit_and_score
         ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """(summary per checkpoint, raw per-seed runs)."""
     seeds = list(cfg.seeds if seeds is None else seeds)
@@ -217,8 +213,7 @@ def run(flights: pd.DataFrame, weather: pd.DataFrame, cfg: Config, *, tz: Mappin
         df = build_features(flights, weather, cfg, h, tz=tz, schedule=schedule,
                             target_airports=target_airports)
         logging.info("T-%gh: %d target flights x %d columns", h, len(df), df.shape[1])
-        parts.append(ablate_checkpoint(df, h, seeds, dev_end=cfg.dev_end,
-                                       gap_days=cfg.fold_gap_days, val_frac=val_frac, fit=fit))
+        parts.append(ablate_checkpoint(df, h, seeds, cfg=cfg, fit=fit))
     runs = pd.concat(parts, ignore_index=True)
     return summarize(runs), runs
 
@@ -248,8 +243,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--synthetic", action="store_true",
-                        help="Synthetic flights/weather with the G1-G4 test stand-ins (pipeline check only)")
-    parser.add_argument("--val-frac", type=float, default=0.2)
+                        help="Synthetic flights/weather with the G3/G4 test stand-ins (pipeline check only)")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     cfg = load_config(args.config)
@@ -262,16 +256,14 @@ def main() -> None:
 
         flights = make_synthetic_flights(n_days=60, n_airports=6, n_tails=80)
         weather = make_synthetic_weather(flights)
-        suffix, note = "_synthetic", "SYNTHETIC data, G1-G4 stand-ins: pipeline check, not a result"
+        suffix, note = "_synthetic", "SYNTHETIC data, G3/G4 stand-ins: pipeline check, not a result"
         with pytest.MonkeyPatch.context() as mp:
             install_stubs(mp)
-            summary, runs = run(flights, weather, cfg, tz=_AIRPORTS, target_airports=["ATL", "ORD", "DEN"],
-                                val_frac=args.val_frac)
+            summary, runs = run(flights, weather, cfg, tz=_AIRPORTS, target_airports=["ATL", "ORD", "DEN"])
     else:
         flights, weather, tz, schedule, targets = _real_inputs(cfg)
         suffix, note = "", ""
-        summary, runs = run(flights, weather, cfg, tz=tz, schedule=schedule,
-                            target_airports=targets, val_frac=args.val_frac)
+        summary, runs = run(flights, weather, cfg, tz=tz, schedule=schedule, target_airports=targets)
 
     csv, png = save(summary, TABLES / f"{NAME}{suffix}.csv", FIGURES / f"{NAME}{suffix}.png", note)
     runs.to_csv(TABLES / f"{NAME}{suffix}_runs.csv", index=False, float_format="%.6f")
