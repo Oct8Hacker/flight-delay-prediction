@@ -74,3 +74,55 @@ def test_header_states_start_date_and_counts():
             "n_test": {"1": 812345, "6": 812300}}
     assert test_header(lock) == ("Test period 2024-05-02 to 2024-06-30 (scored once); "
                                  "test flights T-6h: 812,300, T-1h: 812,345")
+
+
+def _flat(model_means, metric="roc_auc", n=2):
+    rows = []
+    for m, v in model_means.items():
+        for s in range(n):
+            r = dict(model=m, checkpoint=6, fold=0, seed=s, roc_auc=0.7, pr_auc=0.25, brier=0.2, dmc_at_10=0.2)
+            r[metric] = v
+            rows.append(r)
+    return pd.DataFrame(rows)
+
+
+@pytest.mark.parametrize("metric, worse, better", [
+    ("roc_auc", 0.800049, 0.800051),
+    ("brier", 0.100051, 0.100049),
+])
+def test_near_tie_bolds_only_the_displayed_best(metric, worse, better):
+    md = to_markdown(results_table(_flat({"logreg": worse, "random_forest": better}, metric)))
+    rf = next(l for l in md.splitlines() if l.startswith("| random_forest"))
+    lr = next(l for l in md.splitlines() if l.startswith("| logreg"))
+    shown = f"{better:.4f}"
+    assert f"**{shown} ± 0.0000**" in rf
+    assert f"**{worse:.4f}" not in lr
+
+
+def test_single_observation_has_no_spread(tmp_path):
+    runs = _flat({"logreg": 0.7}, n=1)
+    t = results_table(runs)
+    assert np.isnan(t.loc["logreg", ("T-6h", "roc_auc", "std")])
+    md = to_markdown(t)
+    assert "0.7000 ± n/a" in md
+    write_tables(runs, tmp_path / "r")
+    assert pd.read_csv(tmp_path / "r.csv")["std"].isna().all()
+
+
+def test_coverage_gaps_lists_missing_groups():
+    from flightdelay.tables import coverage_gaps
+
+    runs = pd.DataFrame([dict(model="majority", checkpoint=6, fold=f, seed=s)
+                         for f in range(4) for s in range(3)])
+    runs = runs[~((runs.fold == 3) & (runs.seed == 2))]  # one run missing
+    gaps = coverage_gaps(runs, models=["majority", "logreg"], checkpoints=[6, 1],
+                         folds=range(4), seeds=[0, 1, 2])
+    assert "majority T-6h: 11/12 runs" in gaps
+    assert "majority T-1h: 0/12 runs" in gaps
+    assert "logreg T-6h: 0/12 runs" in gaps and "logreg T-1h: 0/12 runs" in gaps
+    full = pd.DataFrame([dict(model="majority", checkpoint=h, fold=f, seed=s)
+                         for h in (6, 1) for f in range(4) for s in range(3)])
+    assert coverage_gaps(full, ["majority"], [6, 1], range(4), [0, 1, 2]) == []
+    # test metrics have no fold column: coverage is over seeds only
+    test = pd.DataFrame([dict(model="majority", checkpoint=6, seed=s) for s in range(2)])
+    assert coverage_gaps(test, ["majority"], [6], None, [0, 1, 2]) == ["majority T-6h: 2/3 runs"]

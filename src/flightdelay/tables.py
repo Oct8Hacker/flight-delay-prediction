@@ -16,6 +16,7 @@ MODEL_ORDER = ["majority", "hist_rate", "decision_tree", "random_forest", "logre
                "adaboost", "sklearn_gb", "xgboost", "lightgbm", "catboost"]
 METRICS = {"roc_auc": "ROC-AUC", "pr_auc": "PR-AUC", "brier": "Brier", "dmc_at_10": "DMC@10"}
 LOWER_IS_BETTER = {"brier"}
+DIGITS = 4
 
 
 def _label(h) -> str:
@@ -26,7 +27,7 @@ def results_table(runs: pd.DataFrame) -> pd.DataFrame:
     """Wide table: index = model, columns = (checkpoint label, metric, mean|std)."""
     long = (runs.melt(id_vars=["model", "checkpoint"], value_vars=list(METRICS), var_name="metric")
                 .groupby(["model", "checkpoint", "metric"], sort=False)["value"]
-                .agg(mean="mean", std=lambda v: v.std(ddof=1) if v.notna().sum() > 1 else 0.0))
+                .agg(mean="mean", std=lambda v: v.std(ddof=1)))  # NaN with < 2 runs: spread not measured
     long = long.reset_index()
     checkpoints = sorted(long["checkpoint"].unique(), key=float, reverse=True)
     models = [m for m in MODEL_ORDER if m in set(long["model"])]
@@ -47,7 +48,8 @@ def _cells(table: pd.DataFrame, bold: tuple[str, str], pm: str) -> tuple[list[tu
     best = {}
     for c, m in heads:
         means = table[(c, m, "mean")]
-        best[c, m] = means.min() if m in LOWER_IS_BETTER else means.max()
+        top = means.min() if m in LOWER_IS_BETTER else means.max()
+        best[c, m] = f"{top:.{DIGITS}f}"  # display-tie policy: bold every cell that SHOWS the best value
     for model in table.index:
         row = []
         for c, m in heads:
@@ -55,8 +57,9 @@ def _cells(table: pd.DataFrame, bold: tuple[str, str], pm: str) -> tuple[list[tu
             if np.isnan(mean):
                 row.append("—")
                 continue
-            text = f"{mean:.4f}{pm}{std:.4f}"
-            row.append(f"{bold[0]}{text}{bold[1]}" if np.isclose(mean, best[c, m]) else text)
+            shown = f"{mean:.{DIGITS}f}"
+            text = shown + pm + ("n/a" if np.isnan(std) else f"{std:.{DIGITS}f}")
+            row.append(f"{bold[0]}{text}{bold[1]}" if shown == best[c, m] else text)
         body.append(row)
     return heads, body
 
@@ -98,6 +101,27 @@ def write_tables(runs: pd.DataFrame, stem: Path, header: str = "") -> pd.DataFra
     stem.with_suffix(".md").write_text((header + "\n\n" if header else "") + md, encoding="utf-8")
     stem.with_suffix(".tex").write_text(to_latex(table, caption=header), encoding="utf-8")
     return table
+
+
+def coverage_gaps(runs: pd.DataFrame, models, checkpoints, folds, seeds) -> list[str]:
+    """``"model T-h: got/expected runs"`` for every model × checkpoint without full coverage.
+
+    ``folds`` is None for test metrics (one run per seed). Duplicated runs do not count twice.
+    """
+    keys = ["fold", "seed"] if folds is not None else ["seed"]
+    expected = len(list(seeds)) * (len(list(folds)) if folds is not None else 1)
+    want_seeds, want_folds = set(seeds), set(folds) if folds is not None else None
+    gaps = []
+    for m in models:
+        for h in checkpoints:
+            got = runs[(runs["model"] == m) & (runs["checkpoint"].astype(float) == float(h))]
+            got = got[got["seed"].isin(want_seeds)]
+            if want_folds is not None:
+                got = got[got["fold"].isin(want_folds)]
+            n = len(got.drop_duplicates(keys))
+            if n < expected:
+                gaps.append(f"{m} {_label(h)}: {n}/{expected} runs")
+    return gaps
 
 
 def test_header(lock: dict) -> str:
