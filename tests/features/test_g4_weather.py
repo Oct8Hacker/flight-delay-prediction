@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from flightdelay.config import load_config
 from flightdelay.features.leak import WEATHER_OUTCOMES, assert_asof_before_T, assert_no_future_dependence
 from tests.fixtures.synthetic import WEATHER_SCHEMA, make_synthetic_flights, make_synthetic_weather
 
@@ -68,6 +69,27 @@ def test_g4_picks_latest_before_T_at_the_same_airport():
     assert_asof_before_T(features, T)
 
 
+def test_g4_prefers_the_most_complete_report_at_the_same_time():
+    from flightdelay.features.weather import build_g4_weather
+
+    targets = pd.DataFrame({"origin": ["FLL", "FLL"]})
+    T = pd.Series(pd.to_datetime(["2024-01-08 16:55Z", "2024-01-08 16:56Z"]))
+    weather = _weather(
+        ("FLL", "2024-01-08 16:55", 74),
+        ("FLL", "2024-01-08 16:55", 85),
+        ("FLL", "2024-01-08 16:56", 92),
+    )
+    weather.loc[1, ["temp_f", "precip_in"]] = np.nan
+    weather.loc[2, "precip_in"] = np.nan
+
+    out = build_g4_weather(targets, weather, T)
+
+    assert out["g4_temp_f"].tolist() == [74, 92]
+    assert out["g4_precip_in"].iloc[0] == pytest.approx(0.1)
+    assert pd.isna(out["g4_precip_in"].iloc[1])
+    assert_asof_before_T(out, T)
+
+
 def test_g4_keeps_schema_without_matching_weather():
     from flightdelay.features.weather import G4_AUDIT_ROWS, G4_FEATURES, build_g4_weather
 
@@ -98,13 +120,13 @@ def test_g4_uses_the_configured_age_limit_with_partial_observations():
     assert_asof_before_T(result, T)
 
 
-@pytest.mark.parametrize("checkpoint_h", [6, 1])
+@pytest.mark.parametrize("checkpoint_h", load_config().time_curve_hours)
 def test_g4_matches_naive_and_passes_shared_leak_checks(checkpoint_h):
     from flightdelay.features.weather import build_g4_weather
 
     flights = make_synthetic_flights(n_days=4, n_tails=8)
     weather = make_synthetic_weather(flights)
-    targets = flights.sample(20, random_state=7)
+    targets = flights.sample(60, random_state=7)
     T = targets["sched_dep_utc"] - pd.Timedelta(hours=checkpoint_h)
     features = build_g4_weather(targets, weather.sample(frac=1, random_state=10), T)
 
@@ -133,5 +155,5 @@ def test_g4_matches_naive_and_passes_shared_leak_checks(checkpoint_h):
         "PHX": "America/Phoenix",
     }
     assert_no_future_dependence(
-        build_g4_weather, targets, weather, T, WEATHER_OUTCOMES, sample=5, tz=tz
+        build_g4_weather, targets, weather, T, WEATHER_OUTCOMES, sample=40, tz=tz
     )

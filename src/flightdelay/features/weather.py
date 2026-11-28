@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from flightdelay.features.leak import _aligned_T, _is_utc, asof_col
+from flightdelay.features.leak import aligned_T, asof_col, is_utc
 
 
 _WEATHER_FIELDS = {
@@ -41,13 +41,14 @@ def build_g4_weather(
     """Match weather backward by origin and retain the input row order and index.
 
     The tolerance includes an observation exactly at the age limit. If two reports have
-    the same station and timestamp, the last one in the weather input is used.
+    the same station and timestamp, prefer the report with more nonmissing G4
+    measurements. If those counts tie, the last report in source order wins.
     """
     if not np.isfinite(max_age_h) or max_age_h < 0:
         raise ValueError("max_age_h must be a finite, nonnegative number")
-    checkpoint = _aligned_T(T, targets.index).astype("datetime64[ns, UTC]")
+    checkpoint = aligned_T(T, targets.index).astype("datetime64[ns, UTC]")
     observations = weather["obs_utc"]
-    if not _is_utc(observations):
+    if not is_utc(observations):
         raise ValueError(f"obs_utc must be tz-aware UTC timestamps, got {observations.dtype}")
     observations = observations.astype("datetime64[ns, UTC]")
 
@@ -58,11 +59,17 @@ def build_g4_weather(
         "checkpoint": checkpoint.array,
         "target_pos": np.arange(len(targets)),
     }).dropna(subset=["origin"]).sort_values("checkpoint", kind="stable")
+    measurements = weather[list(_WEATHER_FIELDS)].reset_index(drop=True)
     reports = pd.DataFrame({
         "origin": weather["iata"].astype("string").array,
         "obs_utc": observations.array,
         "report_pos": np.arange(len(weather)),
-    }).dropna(subset=["origin", "obs_utc"]).sort_values("obs_utc", kind="stable")
+        "reported_fields": measurements.notna().sum(axis=1).to_numpy(dtype="int8"),
+    }).dropna(subset=["origin", "obs_utc"])
+    # Backward as-of picks the last row at a timestamp, so order ties by completeness.
+    reports = reports.sort_values(["obs_utc", "reported_fields", "report_pos"]).drop(
+        columns="reported_fields"
+    )
     matches = pd.merge_asof(
         lookups, reports, by="origin", left_on="checkpoint", right_on="obs_utc",
         direction="backward", tolerance=pd.Timedelta(hours=max_age_h),
@@ -72,7 +79,7 @@ def build_g4_weather(
 
     stamp = observations.array.take(selected, allow_fill=True)
     missing = pd.isna(stamp)
-    readings = weather[list(_WEATHER_FIELDS)].reset_index(drop=True).reindex(selected)
+    readings = measurements.reindex(selected)
     features = {
         feature: readings[source].to_numpy(dtype="float32", na_value=np.nan)
         for source, feature in _WEATHER_FIELDS.items()
