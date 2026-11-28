@@ -1,12 +1,4 @@
-"""Stand-in G3 and G4 builders for testing the dataset build until the real ones merge
-(G3 congestion: PR #19, G4 weather: PR #18). G1, G2 and G5 are the real builders.
-
-Each stub has the plan's signature, returns ``gX_`` columns aligned to ``targets.index`` with
-``asof__`` stamps, and defines ``GX_AUDIT_ROWS``, so it exercises the same contract as the
-real builder. They are deliberately tiny but leak-safe, because the end-to-end leak test runs
-on them. ``install_stubs`` registers them under the real module names (tests only). The
-production build never falls back to them.
-"""
+"""Stand-in weather builder for dataset build tests until PR #18 merges."""
 from __future__ import annotations
 
 import sys
@@ -16,35 +8,6 @@ import numpy as np
 import pandas as pd
 
 from flightdelay.features.leak import asof_col
-
-STUB_MODULES = {
-    "G3": "flightdelay.features.congestion",
-    "G4": "flightdelay.features.weather",
-}
-
-
-def _ns(s: pd.Series) -> np.ndarray:
-    return s.dt.tz_convert("UTC").dt.tz_localize(None).to_numpy(dtype="datetime64[ns]")
-
-
-def build_g3_congestion(targets, flights, T, window_h=3):
-    """Departures at the origin with actual_dep in (T - window, T]."""
-    count = np.zeros(len(targets))
-    Tn = _ns(T)
-    origin = targets["origin"].to_numpy()
-    for ap, grp in flights.dropna(subset=["actual_dep_utc"]).groupby("origin"):
-        dep = np.sort(_ns(grp["actual_dep_utc"]))
-        m = origin == ap
-        hi = np.searchsorted(dep, Tn[m], side="right")
-        lo = np.searchsorted(dep, Tn[m] - np.timedelta64(int(window_h * 3600), "s"), side="right")
-        count[m] = hi - lo
-    out = pd.DataFrame({"g3_deps_last3h": count.astype("float32")}, index=targets.index)
-    out[asof_col("g3_deps_last3h")] = T.astype("datetime64[ns, UTC]")  # a count as of T
-    return out
-
-
-G3_AUDIT_ROWS = [("g3_deps_last3h", "stub: origin departures", "observed-by-T", "stub")]
-
 
 def build_g4_weather(targets, weather, T, max_age_h=3):
     """Latest observation at the origin with obs_utc <= T, missing if older than max_age_h."""
@@ -69,20 +32,9 @@ def build_g4_weather(targets, weather, T, max_age_h=3):
 G4_AUDIT_ROWS = [("g4_wind_kt", "stub: METAR", "observed-by-T", "stub"),
                  ("g4_wx_missing", "stub: METAR", "observed-by-T", "stub")]
 
-_STUBS = {
-    "G3": (build_g3_congestion, G3_AUDIT_ROWS),
-    "G4": (build_g4_weather, G4_AUDIT_ROWS),
-}
-
-
-def install_stubs(monkeypatch, groups=("G3", "G4"), **overrides):
-    """Register stub modules under the real builder module names for one test.
-
-    ``overrides`` replaces a group's builder or audit rows, e.g. ``G3=(fn, rows)``.
-    """
-    for g in groups:
-        fn, rows = overrides.get(g, _STUBS[g])
-        mod = types.ModuleType(STUB_MODULES[g])
-        setattr(mod, _STUBS[g][0].__name__, fn)  # always under the real function name
-        setattr(mod, f"{g}_AUDIT_ROWS", rows)
-        monkeypatch.setitem(sys.modules, STUB_MODULES[g], mod)
+def install_g4_stub(monkeypatch, *, builder=build_g4_weather, audit_rows=G4_AUDIT_ROWS):
+    """Register the weather stub under its production module name for one test."""
+    mod = types.ModuleType("flightdelay.features.weather")
+    mod.build_g4_weather = builder
+    mod.G4_AUDIT_ROWS = audit_rows
+    monkeypatch.setitem(sys.modules, mod.__name__, mod)
