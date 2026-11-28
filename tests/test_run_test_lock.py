@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from flightdelay.config import load_config
-from flightdelay.test_run import HoldoutAlreadyUsed, claim_lock, run_test
+from flightdelay.test_run import HoldoutAlreadyUsed, RunInProgress, claim_lock, exclusive_run, run_test
 
 MODELS = ["majority", "hist_rate", "decision_tree"]
 
@@ -43,9 +43,10 @@ def setup(tmp_path):
     for h in cfg.checkpoint_hours:
         for m, p in params.items():
             (tuned / f"{m}_T{h}h.json").write_text(json.dumps(p))
-    cv = pd.DataFrame([dict(model=m, checkpoint=h, fold=0, seed=0, pr_auc=s)
+    cv = pd.DataFrame([dict(model=m, checkpoint=h, fold=f, seed=seed, pr_auc=s)
                        for h in cfg.checkpoint_hours
-                       for m, s in zip(MODELS, [0.2, 0.3, 0.4])])
+                       for m, s in zip(MODELS, [0.2, 0.3, 0.4])
+                       for f in range(len(cfg.val_months)) for seed in cfg.seeds])
     cv_path = tmp_path / "cv_raw.csv"
     cv.to_csv(cv_path, index=False)
     return cfg, tuned, cv_path, frame
@@ -131,3 +132,46 @@ def test_claim_lock_is_exclusive(tmp_path):
     claim_lock(tmp_path / "LOCK", {"a": 1}, force=False)
     with pytest.raises(HoldoutAlreadyUsed):
         claim_lock(tmp_path / "LOCK", {"a": 1}, force=False)
+
+
+def test_forced_run_cannot_replace_an_active_run(setup):
+    cfg = setup[0]
+    out = cfg.paths["reports"] / "test"
+    with exclusive_run(out / ".running"):  # another run in progress
+        with pytest.raises(RunInProgress):
+            _run(setup, force=True)
+        assert not (out / "LOCK").exists()
+    _run(setup)  # released afterwards
+
+
+@pytest.mark.parametrize("damage", ["garbage", "missing_column", "naive_time"])
+def test_bad_feature_file_fails_before_lock(setup, damage):
+    cfg, *_, frame = setup
+    path = cfg.paths["processed"] / f"features_T{cfg.checkpoint_hours[-1]}h.parquet"
+    if damage == "garbage":
+        path.write_bytes(b"not a parquet file")
+    elif damage == "missing_column":
+        frame.drop(columns=["dep_delay_min"]).to_parquet(path)
+    else:
+        frame.assign(sched_dep_utc=frame.sched_dep_utc.dt.tz_localize(None)).to_parquet(path)
+    with pytest.raises(ValueError):
+        _run(setup)
+    assert not (cfg.paths["reports"] / "test" / "LOCK").exists()
+
+
+def test_incomplete_cv_coverage_fails_before_lock(setup):
+    cfg, tuned, cv_path, _ = setup
+    cv = pd.read_csv(cv_path)
+    cv = cv[~((cv.model == "hist_rate") & (cv.checkpoint == cfg.checkpoint_hours[-1]) & (cv.seed == 2))]
+    cv.to_csv(cv_path, index=False)
+    with pytest.raises(ValueError, match="hist_rate"):
+        _run(setup)
+    assert not (cfg.paths["reports"] / "test" / "LOCK").exists()
+
+
+def test_cli_has_no_model_subset_option():
+    import runpy
+
+    cli = runpy.run_path("scripts/run_test.py")
+    with pytest.raises(SystemExit):
+        cli["main"](["--model", "majority"])

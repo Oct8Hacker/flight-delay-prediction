@@ -1,7 +1,10 @@
 """Score the test period ONCE: refit tuned models on all dev data, write metrics + test analyses.
 
-    python scripts/run_test.py            # all registered models, both checkpoints
+    python scripts/run_test.py            # every registered model, every configured checkpoint
     python scripts/run_test.py --force    # only if the team agreed to re-run (recorded in LOCK)
+
+There is deliberately no model filter: a subset run would use up the holdout and pick the "best"
+model from the subset. Subset runs are for tests (``run_test`` on synthetic data) only.
 
 Run only after tuning/CV (Task 12) and the test-analysis code (Task 15) are merged.
 The pre-declared test analyses are imported *before* the lock is claimed, so a missing module
@@ -49,11 +52,10 @@ def make_analyses():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--model", choices=MODEL_NAMES, action="append", help="restrict models (repeatable)")
     parser.add_argument("--force", action="store_true", help="re-run even though LOCK exists")
     args = parser.parse_args(argv)
     analyses = make_analyses()  # fail here, before the lock, if Task 15 code is missing
-    metrics = run_test(load_config(), args.model or MODEL_NAMES, force=args.force, analyses=analyses)
+    metrics = run_test(load_config(), MODEL_NAMES, force=args.force, analyses=analyses)
     summary = metrics.groupby(["checkpoint", "model"])[["roc_auc", "pr_auc"]].agg(["mean", "std"])
     with pd.option_context("display.width", 140):
         print(summary.round(4))

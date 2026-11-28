@@ -4,12 +4,15 @@ Why "once" is enforced in code (brief §4.2): every look at the test set that ch
 turns it into a second validation set, and the reported score stops being an honest estimate of
 the future. So:
 
-* **The lock is claimed before any test row is read.** ``reports/test/LOCK`` is created with an
-  exclusive open; if it already exists the run stops with :class:`HoldoutAlreadyUsed`. A run that
-  crashes half-way still counts as a look (status stays ``started``), so re-running needs an
-  explicit ``force=True`` / ``--force``, which is visible in git history.
-* **Every input is checked before the lock is claimed** (tuned params, CV results, feature files),
-  so a typo does not burn the one run.
+* **Two locks.** ``reports/test/.running`` is an OS file lock held for the whole run (forced runs
+  too), so two runs can never overlap; the OS drops it if the process dies. ``reports/test/LOCK``
+  is the durable marker, created with an exclusive open before any test row is read; if it
+  exists the run stops with :class:`HoldoutAlreadyUsed`. A run that crashes half-way still counts
+  as a look (status stays ``started``), so re-running needs an explicit ``force=True`` /
+  ``--force``, which is recorded in LOCK.
+* **Every input is checked before LOCK is claimed**, without reading any row: tuned params,
+  full CV coverage (every model × checkpoint × fold × seed), and each feature file's Parquet
+  footer/schema. A typo or a half-written file does not burn the one run.
 * **Only development rows are used to fit** — scalers, encoders, PCA and model weights all come from
   ``dev_idx`` of :func:`flightdelay.split.make_splits`; test rows only receive ``predict_proba``.
 * **What runs on test is fixed in advance:** the metrics of every model × seed × checkpoint, plus
@@ -20,13 +23,16 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 from flightdelay.config import REPO_ROOT, Config
 from flightdelay.evaluate import score
@@ -41,6 +47,36 @@ SLICE_COLS = ["g1_hour_local", "g4_ts", "g4_snow", "g4_wx_missing"]
 
 class HoldoutAlreadyUsed(RuntimeError):
     """The test period has already been scored; pass ``force`` to score it again."""
+
+
+class RunInProgress(RuntimeError):
+    """Another test run holds the process lock; ``force`` does not override it."""
+
+
+@contextmanager
+def exclusive_run(path: Path) -> Iterator[None]:
+    """Hold an OS-level exclusive lock on ``path`` for the duration of the block."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    f = open(path, "a+b")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        raise RunInProgress(f"{path} is locked: another test run is in progress") from None
+    try:
+        yield
+    finally:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        f.close()
 
 
 def _h(h: float) -> str:
@@ -68,6 +104,39 @@ def claim_lock(path: Path, info: dict, *, force: bool) -> None:
         ) from None
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(info, f, indent=2)
+
+
+def check_features_file(path: Path) -> None:
+    """Validate a feature file from its Parquet footer only (no rows are read)."""
+    if not path.exists():
+        raise FileNotFoundError(path)
+    try:
+        schema = pq.read_schema(path)
+    except (pa.ArrowException, OSError) as e:
+        raise ValueError(f"{path} is not a readable Parquet file: {e}") from None
+    missing = [c for c in META_COLS if c not in schema.names]
+    if missing:
+        raise ValueError(f"{path} lacks required columns {missing}")
+    t = schema.field("sched_dep_utc").type
+    if not (pa.types.is_timestamp(t) and t.tz in ("UTC", "+00:00", "Etc/UTC")):
+        raise ValueError(f"{path}: sched_dep_utc must be a UTC timestamp, got {t}")
+    if not any(n[:3] in {f"g{k}_" for k in range(1, 6)} for n in schema.names):
+        raise ValueError(f"{path} has no G1-G5 predictors")
+
+
+def check_cv_coverage(cv: pd.DataFrame, models: Sequence[str], checkpoints, n_folds: int,
+                      seeds: Sequence[int]) -> None:
+    """Every model × checkpoint needs every fold × seed before a best model can be chosen."""
+    want = {(f, s) for f in range(n_folds) for s in seeds}
+    gaps = []
+    for h in checkpoints:
+        for m in models:
+            rows = cv[(cv["model"] == m) & (cv["checkpoint"].astype(float) == float(h))]
+            have = set(zip(rows["fold"].astype(int), rows["seed"].astype(int)))
+            if not want <= have:
+                gaps.append(f"{m} T-{_h(h)}h: {len(want & have)}/{len(want)}")
+    if gaps:
+        raise ValueError("CV results are incomplete: " + "; ".join(gaps))
 
 
 def best_cv_model(cv: pd.DataFrame, h: float, models: Sequence[str]) -> str:
@@ -129,14 +198,19 @@ def run_test(
     checkpoints = list(cfg.checkpoint_hours)
     settings = {}
     for h in checkpoints:
-        if not features_path(cfg, h).exists():
-            raise FileNotFoundError(features_path(cfg, h))
+        check_features_file(features_path(cfg, h))
         for m in models:
             settings[m, h] = json.loads(settings_path(tuned_dir, m, h).read_text(encoding="utf-8"))
     cv = pd.read_csv(cv_path)
+    check_cv_coverage(cv, models, checkpoints, len(cfg.val_months), cfg.seeds)
     best = {h: best_cv_model(cv, h, models) for h in checkpoints}
 
-    # 2) claim the one run
+    # 2) one run at a time (forced or not), then claim the durable marker
+    with exclusive_run(out_dir / ".running"):
+        return _scored_run(cfg, models, checkpoints, settings, best, force, analyses, out_dir)
+
+
+def _scored_run(cfg, models, checkpoints, settings, best, force, analyses, out_dir) -> pd.DataFrame:
     lock_path = out_dir / "LOCK"
     info = {
         "status": "started",
