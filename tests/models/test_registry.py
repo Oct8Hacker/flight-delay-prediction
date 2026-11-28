@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.ensemble import AdaBoostClassifier, GradientBoostingClassifier
 
 from flightdelay.models.registry import build_model
 
@@ -36,20 +37,28 @@ def test_random_forest(features):
     assert model["model"].random_state == 17
     assert np.isfinite(model.predict_proba(features)).all()
 
-def test_adaboost_uses_tuned_parameters_and_congestion(features):
+@pytest.mark.parametrize(
+    ("name", "estimator_type", "tuned_params"),
+    [
+        pytest.param("adaboost", AdaBoostClassifier,
+                     {"n_estimators": 100, "learning_rate": 0.2}, id="adaboost"),
+        pytest.param("sklearn_gb", GradientBoostingClassifier,
+                     {"n_estimators": 150, "learning_rate": 0.2, "max_depth": 2}, id="sklearn_gb"),
+    ],
+)
+def test_sklearn_boosting_uses_tuned_parameters_and_congestion(features, name, estimator_type, tuned_params):
     from optuna.trial import FixedTrial
-    from sklearn.ensemble import AdaBoostClassifier
 
     from flightdelay.models.spaces import SEARCH_SPACES
 
-    trial = FixedTrial({"n_estimators": 100, "learning_rate": 0.2})
-    params = SEARCH_SPACES["adaboost"](trial)
-    model = build_model("adaboost", params, seed=17)
+    params = SEARCH_SPACES[name](FixedTrial(tuned_params))
+    model = build_model(name, params, seed=17)
     classifier = model["model"]
-    assert isinstance(classifier, AdaBoostClassifier)
-    assert classifier.n_estimators == 100
-    assert classifier.learning_rate == 0.2
-    assert classifier.random_state == 17
+    assert isinstance(classifier, estimator_type)
+    estimator_params = classifier.get_params()
+    for key, value in tuned_params.items():
+        assert estimator_params[key] == value
+    assert estimator_params["random_state"] == 17
 
     # Overdue departures are the only input that changes between these predictions.
     late = np.arange(len(features)) % 2

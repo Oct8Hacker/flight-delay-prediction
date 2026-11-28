@@ -52,3 +52,14 @@ def _adaboost(trial):
 
 
 SEARCH_SPACES["adaboost"] = _adaboost
+
+
+def _gradient_boosting(trial):
+    return {
+        "n_estimators": trial.suggest_int("n_estimators", 50, 200, step=50),
+        "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.3, log=True),
+        "max_depth": trial.suggest_int("max_depth", 1, 3),
+    }
+
+
+SEARCH_SPACES["sklearn_gb"] = _gradient_boosting
