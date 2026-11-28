@@ -131,3 +131,31 @@ def test_sample_requires_exactly_one_of_frac_or_n(cfg, frame):
         time_stratified_sample(np.arange(10), frame, seed=0)
     with pytest.raises(ValueError):
         time_stratified_sample(np.arange(10), frame, frac=0.5, n=3, seed=0)
+
+
+@pytest.mark.parametrize(
+    "override, match",
+    [
+        ({"fold_gap_days": 0}, "fold_gap_days"),
+        ({"fold_gap_days": -1}, "fold_gap_days"),
+        ({"test_start": pd.Timestamp("2024-05-01", tz="UTC")}, "gap day"),
+        ({"test_start": pd.Timestamp("2024-05-01 23:59:59", tz="UTC")}, "gap day"),
+        ({"test_end": pd.Timestamp("2024-07-01", tz="UTC")}, "window_end"),
+        ({"window_start": pd.Timestamp("2024-05-01", tz="UTC")}, "window_start"),
+    ],
+)
+def test_rejects_invalid_custom_config(cfg, frame, override, match):
+    import dataclasses
+
+    with pytest.raises(ValueError, match=match):
+        make_splits(frame, dataclasses.replace(cfg, **override))
+
+
+def test_wider_fold_gap_is_respected(cfg, frame):
+    import dataclasses
+
+    s = make_splits(frame, dataclasses.replace(cfg, fold_gap_days=3))
+    for (train, val), month in zip(s.folds, cfg.val_months):
+        start = pd.Timestamp(month, tz="UTC")
+        assert _times(frame, train).max() < start - pd.Timedelta(days=3)
+        assert not set(train) & set(val)

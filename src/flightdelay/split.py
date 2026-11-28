@@ -51,12 +51,28 @@ def _idx(mask: pd.Series | np.ndarray) -> np.ndarray:
     return np.flatnonzero(np.asarray(mask)).astype(np.int64)
 
 
+def _check_config(cfg: Config) -> None:
+    """Reject configs that would break the protocol (overlap, no gap day, rows outside the study).
+
+    The defaults are safe; these guards stop a custom config from silently leaking.
+    """
+    if cfg.fold_gap_days < 1:
+        raise ValueError(f"fold_gap_days must be >= 1 (got {cfg.fold_gap_days}): train and validation would touch")
+    if not (cfg.window_start <= cfg.dev_end < cfg.test_start <= cfg.test_end):
+        raise ValueError("config dates must satisfy window_start <= dev_end < test_start <= test_end")
+    if cfg.test_start - cfg.dev_end <= pd.Timedelta(days=1):
+        raise ValueError(
+            f"need a full gap day between dev_end {cfg.dev_end} and test_start {cfg.test_start}"
+        )
+    if cfg.test_end > cfg.window_end:
+        raise ValueError(f"test_end {cfg.test_end} is after window_end {cfg.window_end}")
+
+
 def make_splits(df: pd.DataFrame, cfg: Config) -> Splits:
     """Development / test indices and the rolling-origin validation folds for ``df``."""
     t = _utc_times(df)
+    _check_config(cfg)
     gap = pd.Timedelta(days=cfg.fold_gap_days)
-    if not (cfg.window_start <= cfg.dev_end < cfg.test_start <= cfg.test_end):
-        raise ValueError("config dates must satisfy window_start <= dev_end < test_start <= test_end")
 
     is_dev = (t >= cfg.window_start) & (t <= cfg.dev_end)
     is_test = (t >= cfg.test_start) & (t <= cfg.test_end)
