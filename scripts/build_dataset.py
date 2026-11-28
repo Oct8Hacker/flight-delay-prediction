@@ -1,4 +1,4 @@
-"""Build the cleaned BTS flights dataset and the development airport list."""
+"""Build the cleaned BTS flights dataset, raw schedule, and development airport list."""
 
 import argparse
 import logging
@@ -11,7 +11,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from flightdelay.clean import clean_bts, development_airport_counts, rank_airports
+from flightdelay.clean import clean_bts_with_schedule, development_airport_counts, rank_airports
 from flightdelay.config import DEFAULT_CONFIG, Config, load_config
 from flightdelay.data.airports import load_airports
 from flightdelay.data.bts import bts_month_urls, read_bts_month
@@ -20,6 +20,7 @@ from flightdelay.data.bts import bts_month_urls, read_bts_month
 def _build_clean_dataset(cfg: Config, archives: list[Path], airports_file: Path) -> None:
     airports = load_airports(cfg)
     output = cfg.paths["interim"] / "flights.parquet"
+    schedule_output = output.with_name("schedule.parquet")
     report_path = cfg.paths["reports"] / "tables" / "cleaning_report.csv"
     for path in (output, report_path, airports_file):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -32,18 +33,23 @@ def _build_clean_dataset(cfg: Config, archives: list[Path], airports_file: Path)
         TemporaryDirectory(dir=report_path.parent) as report_staging,
     ):
         temp = Path(staging) / output.name
+        schedule_temp = Path(staging) / schedule_output.name
         with ExitStack() as stack:
-            writer = None
+            writers = {}
             for archive in archives:
                 logging.info("Cleaning %s", archive.name)
-                flights, report = clean_bts(read_bts_month(archive), airports, cfg)
-                flights["flight_id"] += counts["output_rows"]
+                raw = read_bts_month(archive, include_diversion_details=True)
+                flights, schedule, report = clean_bts_with_schedule(raw, airports, cfg)
+                for frame, destination in ((flights, temp), (schedule, schedule_temp)):
+                    frame["flight_id"] += counts["input_rows"]
+                    table = pa.Table.from_pandas(frame, preserve_index=False)
+                    if destination not in writers:
+                        writers[destination] = stack.enter_context(
+                            pq.ParquetWriter(destination, table.schema)
+                        )
+                    writers[destination].write_table(table)
                 counts.update(report)
                 dev_counts.update(development_airport_counts(flights, cfg))
-                table = pa.Table.from_pandas(flights, preserve_index=False)
-                if writer is None:
-                    writer = stack.enter_context(pq.ParquetWriter(temp, table.schema))
-                writer.write_table(table)
 
         stations = rank_airports(dev_counts, cfg.n_top_airports)
         staged_airports = Path(airport_staging) / airports_file.name
@@ -51,10 +57,12 @@ def _build_clean_dataset(cfg: Config, archives: list[Path], airports_file: Path)
         staged_report = Path(report_staging) / report_path.name
         pd.DataFrame(counts.items(), columns=["rule", "count"]).to_csv(staged_report, index=False)
         temp.replace(output)
+        schedule_temp.replace(schedule_output)
         staged_airports.replace(airports_file)
         staged_report.replace(report_path)
 
     logging.info("Saved %d cleaned flights to %s", counts["output_rows"], output)
+    logging.info("Saved %d scheduled flights to %s", counts["schedule_output_rows"], schedule_output)
     logging.info("Saved %d development airports to %s", len(stations), airports_file)
     logging.info("Saved cleaning report to %s", report_path)
 
