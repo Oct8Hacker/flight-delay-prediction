@@ -60,18 +60,10 @@ def _flight_csv(archive: ZipFile) -> str:
 
 
 def read_bts_month(zip_path: str | Path, *, include_diversion_details: bool = False) -> pd.DataFrame:
-    """Read required flight fields and, for the schedule, available diversion fields."""
-    with ZipFile(zip_path) as archive:
-        member = _flight_csv(archive)
-        dtypes = _BTS_DTYPES
-        if include_diversion_details:
-            with archive.open(member) as csv:
-                header = pd.read_csv(csv, nrows=0).columns
-            dtypes = _BTS_DTYPES | {
-                name: dtype for name, dtype in _DIVERSION_DTYPES.items() if name in header
-            }
-        with archive.open(member) as csv:
-            flights = pd.read_csv(csv, usecols=list(dtypes), dtype=dtypes)
+    """Read required flight fields and require diversion fields for the schedule."""
+    dtypes = _BTS_DTYPES | _DIVERSION_DTYPES if include_diversion_details else _BTS_DTYPES
+    with ZipFile(zip_path) as archive, archive.open(_flight_csv(archive)) as csv:
+        flights = pd.read_csv(csv, usecols=list(dtypes), dtype=dtypes)
     return flights.loc[:, list(dtypes)]
 
 
@@ -81,7 +73,7 @@ def _validate_archive(path: Path, year: int, month: int) -> int:
         member = _flight_csv(archive)
         with archive.open(member) as source:
             header = pd.read_csv(source, nrows=0)
-        missing = set((*BTS_COLUMNS, "Year", "Month")).difference(header.columns)
+        missing = {*BTS_COLUMNS, *_DIVERSION_DTYPES, "Year", "Month"}.difference(header.columns)
         if missing:
             raise ValueError(f"Missing BTS fields: {', '.join(sorted(missing))}")
         with archive.open(member) as source:
