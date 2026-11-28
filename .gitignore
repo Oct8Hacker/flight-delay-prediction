@@ -1,6 +1,7 @@
 data/raw/
 data/interim/
 data/processed/
+data/.MANIFEST.md.lock
 .venv/
 *.parquet
 catboost_info/
