@@ -109,7 +109,7 @@ docs/brief/  docs/superpowers/{specs,plans}/  data/ (git-ignored) data/MANIFEST.
 
 ### Task 8: Feature G4 weather
 **Files:** `features/weather.py`, test.
-**Interfaces — Produces:** `build_g4_weather(targets, weather, T, max_age_h=3) -> DataFrame` with `g4_temp_f, g4_wind_kt, g4_gust_kt, g4_vis_mi, g4_ceiling_ft, g4_precip_in, g4_ts, g4_snow, g4_fog, g4_rain, g4_obs_age_min, g4_wx_missing`. Uses `pd.merge_asof(direction="backward")` on `obs_utc ≤ T`, by origin.
+**Interfaces — Produces:** `build_g4_weather(targets, weather, T, max_age_h=3) -> DataFrame` with `g4_temp_f, g4_wind_kt, g4_gust_kt, g4_vis_mi, g4_ceiling_ft, g4_precip_in, g4_ts, g4_snow, g4_fog, g4_rain, g4_obs_age_min, g4_wx_missing`. Uses `pd.merge_asof(direction="backward")` on `obs_utc ≤ T`, by origin. The age tolerance is inclusive. A missing or stale match leaves all measurements and age missing and sets `g4_wx_missing=1`. Matched features carry the observation timestamp in `asof__`. When no eligible report exists, the missing flag is stamped at `T`. Expose `G4_FEATURES` and `G4_AUDIT_ROWS` for the dataset builder.
 - [ ] Tests: `test_g4_never_uses_future_obs` (obs at T+1min ignored). `test_g4_stale_obs_is_missing` (obs at T−3h01m → NaN, missing=1). `test_g4_picks_latest_before_T`.
 - [ ] Implement, pass, commit.
 
