@@ -2,8 +2,8 @@
 
 The ablation trains the same classifier with and without the ``g5_`` columns at every
 checkpoint and reports the gain. These tests pin down what makes the comparison fair:
-the project's time split (latest rolling-origin fold, development rows only), identical feature sets apart from G5, fitting only on
-the training split, and paired mean +/- std over seeds.
+all of the project's rolling-origin development folds, identical feature sets apart from G5,
+and paired mean +/- std across folds and seeds.
 """
 import numpy as np
 import pandas as pd
@@ -23,9 +23,8 @@ def cfg():
     return load_config()
 
 
-def _table(n=400, seed=0, start="2024-03-01", days=61):
-    """A small feature table shaped like build_features output. The default spans March and
-    April 2024, so the latest fold (validate on April) has training rows."""
+def _table(n=400, seed=0, start="2023-12-01", days=152):
+    """A feature table spanning all four development folds by default."""
     rng = np.random.default_rng(seed)
     t0 = pd.Timestamp(start, tz="UTC")
     sched = t0 + pd.to_timedelta(np.sort(rng.uniform(0, days * 24, n)), unit="h")
@@ -51,19 +50,6 @@ def test_checkpoints_come_from_config(cfg):
 # ---------------------------------------------------------------- split and feature sets
 
 
-def test_latest_fold_is_the_project_split_last_fold(cfg):
-    df = _table().sample(frac=1, random_state=0)  # order must not depend on row order
-    train, val = abl.latest_fold(df, cfg)
-    train_idx, val_idx = make_splits(df, cfg).folds[-1]
-    assert train.index.equals(df.index[train_idx]) and val.index.equals(df.index[val_idx])
-    assert len(train) and len(val)
-    month = pd.Timestamp(cfg.val_months[-1], tz="UTC")
-    assert val["sched_dep_utc"].min() >= month
-    assert val["sched_dep_utc"].max() < month + pd.offsets.MonthBegin()
-    assert train["sched_dep_utc"].max() < month - pd.Timedelta(days=cfg.fold_gap_days)
-    assert set(train["flight_id"]).isdisjoint(val["flight_id"])
-
-
 def test_feature_sets_differ_by_exactly_g5():
     df = _table()
     with_g5, without_g5 = abl.feature_sets(df)
@@ -83,7 +69,8 @@ def test_feature_sets_refuse_table_without_g5():
 
 def test_fit_and_score_returns_both_metrics_in_range(cfg):
     df = _table()
-    train, val = abl.latest_fold(df, cfg)
+    train_idx, val_idx = make_splits(df, cfg).folds[-1]
+    train, val = df.iloc[train_idx], df.iloc[val_idx]
     cols, _ = abl.feature_sets(df)
     s = abl.fit_and_score(train[cols], train["late"], val[cols], val["late"], seed=0)
     assert set(s) == {"roc_auc", "pr_auc"}
@@ -92,7 +79,8 @@ def test_fit_and_score_returns_both_metrics_in_range(cfg):
 
 def test_fit_and_score_is_deterministic_per_seed(cfg):
     df = _table()
-    train, val = abl.latest_fold(df, cfg)
+    train_idx, val_idx = make_splits(df, cfg).folds[-1]
+    train, val = df.iloc[train_idx], df.iloc[val_idx]
     cols, _ = abl.feature_sets(df)
     args = (train[cols], train["late"], val[cols], val["late"])
     assert abl.fit_and_score(*args, seed=1) == abl.fit_and_score(*args, seed=1)
@@ -120,55 +108,43 @@ def test_fit_and_score_refuses_single_class_validation():
 # ---------------------------------------------------------------- one checkpoint
 
 
-def test_ablate_checkpoint_calls_fit_with_and_without_g5_per_seed(cfg):
-    df = _table()
+def test_ablate_checkpoint_uses_every_fold_and_seed(cfg):
+    start = cfg.window_start - pd.Timedelta(days=1)
+    df = _table(n=3000, start=str(start.date()), days=510).sample(frac=1, random_state=0)
+    splits = make_splits(df, cfg)
+    assert len(splits.test_idx)
+    seeds = [0, 1, 2]
     calls = []
 
     def fake_fit(X_tr, y_tr, X_va, y_va, seed):
-        calls.append((tuple(X_tr.columns), tuple(X_va.columns), seed, X_tr.index, X_va.index))
-        return {"roc_auc": 0.6 + 0.1 * any(c.startswith("g5_") for c in X_tr), "pr_auc": 0.3}
+        assert X_tr.index.equals(y_tr.index) and X_va.index.equals(y_va.index)
+        assert X_tr.columns.equals(X_va.columns)
+        calls.append((tuple(X_tr.columns), seed, X_tr.index, X_va.index))
+        return {"roc_auc": 0.7, "pr_auc": 0.3}
 
-    runs = abl.ablate_checkpoint(df, 6, seeds=[0, 1, 2], cfg=cfg, fit=fake_fit)
-    assert len(calls) == 6
-    assert sorted(c[2] for c in calls) == [0, 0, 1, 1, 2, 2]
-    for tr_cols, va_cols, *_ in calls:
-        assert tr_cols == va_cols
-    col_sets = {c[0] for c in calls}
-    assert len(col_sets) == 2
-    # train rows strictly earlier than val rows, every call
-    for *_, tr_idx, va_idx in calls:
-        assert df.loc[tr_idx, "sched_dep_utc"].max() < df.loc[va_idx, "sched_dep_utc"].min()
-    assert list(runs.columns[:3]) == ["checkpoint_h", "seed", "g5"]
-    assert len(runs) == 6 and set(runs["g5"]) == {True, False}
-    assert set(runs["checkpoint_h"]) == {6}
-    assert runs.loc[runs["g5"], "roc_auc"].eq(0.7).all()
+    runs = abl.ablate_checkpoint(df, 6, seeds=seeds, cfg=cfg, fit=fake_fit)
+    assert len(calls) == len(runs) == len(splits.folds) * len(seeds) * 2
+    with_g5, without_g5 = abl.feature_sets(df)
+    for month, (train_idx, val_idx) in zip(cfg.val_months, splits.folds, strict=True):
+        fold = runs.loc[runs["val_month"].eq(month)]
+        assert fold[["seed", "g5"]].value_counts().to_dict() == {
+            (seed, g5): 1 for seed in seeds for g5 in [True, False]
+        }
+        assert fold["n_train"].eq(len(train_idx)).all()
+        assert fold["n_val"].eq(len(val_idx)).all()
+        assert np.allclose(fold["val_late_rate"], df.iloc[val_idx]["late"].mean())
+        for seed in seeds:
+            for columns in [with_g5, without_g5]:
+                matching = [c for c in calls if c[0] == tuple(columns) and c[1] == seed
+                            and c[2].equals(df.index[train_idx])
+                            and c[3].equals(df.index[val_idx])]
+                assert len(matching) == 1
 
 
-# ---------------------------------------------------------------- development data only
-
-
-def test_ablation_never_trains_or_validates_after_dev_end(cfg):
-    # 2024-03-20 to 2024-05-20, across dev_end (2024-04-30 23:59:59Z), the gap day and into test
-    df = _table(n=900, start="2024-03-20", days=61)
-    test_rows = df["sched_dep_utc"] > cfg.dev_end
-    assert test_rows.any() and (~test_rows).any()
-    seen = []
-
-    def spy(X_tr, y_tr, X_va, y_va, seed):
-        seen.append((X_tr.index, X_va.index))
-        return {"roc_auc": 0.5, "pr_auc": 0.5}
-
-    runs = abl.ablate_checkpoint(df, 6, seeds=[0, 1], cfg=cfg, fit=spy)
-    dev = df.loc[~test_rows]
-    april = dev.index[dev["sched_dep_utc"] >= pd.Timestamp(cfg.val_months[-1], tz="UTC")]
-    for tr_idx, va_idx in seen:
-        used = df.loc[tr_idx.union(va_idx), "sched_dep_utc"]
-        assert used.max() <= cfg.dev_end, "a training or validation row is after dev_end"
-        # validation = every development row in the last validation month
-        assert va_idx.sort_values().equals(april.sort_values())
-        gap = df.loc[va_idx, "sched_dep_utc"].min() - df.loc[tr_idx, "sched_dep_utc"].max()
-        assert gap > pd.Timedelta(days=cfg.fold_gap_days)
-    assert runs["n_train"].iloc[0] + runs["n_val"].iloc[0] <= len(dev)
+def test_ablation_identifies_empty_development_fold(cfg):
+    df = _table(start="2024-03-01", days=61)
+    with pytest.raises(ValueError, match=r"empty split.*2024-01"):
+        abl.ablate_checkpoint(df, 6, seeds=[0], cfg=cfg, fit=lambda *args: {})
 
 
 def test_ablation_refuses_a_table_with_no_development_rows(cfg):
@@ -182,24 +158,23 @@ def test_ablation_refuses_a_table_with_no_development_rows(cfg):
 
 def test_summarize_reports_paired_mean_and_std():
     runs = pd.DataFrame({
-        "checkpoint_h": [1] * 6,
-        "seed": [0, 0, 1, 1, 2, 2],
-        "g5": [True, False] * 3,
-        "roc_auc": [0.80, 0.70, 0.82, 0.71, 0.84, 0.72],
-        "pr_auc": [0.50, 0.40, 0.52, 0.40, 0.60, 0.40],
-        "n_train": 100, "n_val": 20, "val_late_rate": 0.25,
-    })
+        "checkpoint_h": [1] * 8,
+        "val_month": ["2024-01"] * 4 + ["2024-02"] * 4,
+        "seed": [0, 0, 1, 1] * 2,
+        "g5": [True, False] * 4,
+        "roc_auc": [0.80, 0.70, 0.82, 0.71, 0.74, 0.72, 0.84, 0.72],
+        "pr_auc": [0.50, 0.40, 0.52, 0.40, 0.42, 0.40, 0.60, 0.40],
+    }).sample(frac=1, random_state=7)
     s = abl.summarize(runs).iloc[0]
     assert s["checkpoint_h"] == 1
-    assert s["roc_auc_with_g5_mean"] == pytest.approx(0.82)
-    assert s["roc_auc_without_g5_mean"] == pytest.approx(0.71)
-    assert s["roc_auc_gain_mean"] == pytest.approx(0.11)
-    assert s["roc_auc_gain_std"] == pytest.approx(np.std([0.10, 0.11, 0.12], ddof=1))
-    assert s["pr_auc_gain_mean"] == pytest.approx(np.mean([0.10, 0.12, 0.20]))
-    assert s["pr_auc_gain_std"] == pytest.approx(np.std([0.10, 0.12, 0.20], ddof=1))
+    assert s["roc_auc_with_g5_mean"] == pytest.approx(np.mean([0.80, 0.82, 0.74, 0.84]))
+    assert s["roc_auc_without_g5_mean"] == pytest.approx(np.mean([0.70, 0.71, 0.72, 0.72]))
+    for metric, gains in [("roc_auc", [0.10, 0.11, 0.02, 0.12]),
+                          ("pr_auc", [0.10, 0.12, 0.02, 0.20])]:
+        assert s[f"{metric}_gain_mean"] == pytest.approx(np.mean(gains))
+        assert s[f"{metric}_gain_std"] == pytest.approx(np.std(gains, ddof=1))
     assert s["pr_auc_without_g5_std"] == pytest.approx(0.0)
-    assert s["n_seeds"] == 3
-    assert s["n_train"] == 100 and s["n_val"] == 20
+    assert (s["n_folds"], s["n_seeds"], s["n_pairs"]) == (2, 2, 4)
 
 
 def test_summarize_orders_checkpoints_longest_first():
@@ -207,13 +182,13 @@ def test_summarize_orders_checkpoints_longest_first():
     for h in [0.5, 12, 6]:
         for seed in [0, 1]:
             for g5 in [True, False]:
-                rows.append(dict(checkpoint_h=h, seed=seed, g5=g5, roc_auc=0.7, pr_auc=0.4,
+                rows.append(dict(checkpoint_h=h, val_month="2024-01", seed=seed, g5=g5, roc_auc=0.7, pr_auc=0.4,
                                  n_train=10, n_val=5, val_late_rate=0.2))
     assert abl.summarize(pd.DataFrame(rows))["checkpoint_h"].tolist() == [12, 6, 0.5]
 
 
 def test_format_table_shows_mean_plus_minus_std():
-    runs = pd.DataFrame({"checkpoint_h": [1] * 4, "seed": [0, 0, 1, 1], "g5": [True, False] * 2,
+    runs = pd.DataFrame({"checkpoint_h": [1] * 4, "val_month": "2024-01", "seed": [0, 0, 1, 1], "g5": [True, False] * 2,
                          "roc_auc": [0.8, 0.7, 0.9, 0.7], "pr_auc": [0.5, 0.4, 0.5, 0.4],
                          "n_train": 1, "n_val": 1, "val_late_rate": 0.1})
     text = abl.format_table(abl.summarize(runs))
@@ -226,18 +201,29 @@ def test_format_table_shows_mean_plus_minus_std():
 
 def test_run_on_synthetic_data_writes_csv_and_plot(cfg, tmp_path, monkeypatch):
     install_stubs(monkeypatch)
-    # 2024-03-24 to 2024-05-07: training Mar 24-30, validation April, the gap day and the
-    # last six days (test period) are left out
-    flights = make_synthetic_flights(n_days=45, start="2024-03-24")
+    flights = make_synthetic_flights(n_days=159, start="2023-12-01", n_tails=4)
     weather = make_synthetic_weather(flights)
-    summary, runs = abl.run(flights, weather, cfg, tz=_AIRPORTS, target_airports=TARGET_AIRPORTS,
-                            seeds=[0, 1, 2])
-    dev_targets = flights["origin"].isin(TARGET_AIRPORTS) & (flights["sched_dep_utc"] <= cfg.dev_end)
-    val_targets = dev_targets & (flights["sched_dep_utc"] >= pd.Timestamp(cfg.val_months[-1], tz="UTC"))
-    assert (runs["n_train"] + runs["n_val"] <= dev_targets.sum()).all()
-    assert runs["n_val"].eq(int(val_targets.sum())).all()
-    assert summary["checkpoint_h"].tolist() == [12, 6, 3, 1, 0.5]
-    assert len(runs) == 5 * 3 * 2
+    schedule = flights.copy()
+    seen = []
+    real_build = abl.build_features
+
+    def build_spy(flights, weather, cfg, h, *, schedule, **kwargs):
+        for frame, time_col in [(flights, "sched_dep_utc"), (weather, "obs_utc"),
+                                (schedule, "sched_dep_utc")]:
+            assert frame[time_col].le(cfg.dev_end).all()
+        seen.append(h)
+        return real_build(flights, weather, cfg, h, schedule=schedule, **kwargs)
+
+    def fake_fit(train, y_train, val, y_val, seed):
+        gain = 0.05 if "g5_has_prev_leg" in train else 0
+        return {"roc_auc": 0.6 + gain, "pr_auc": 0.4 + gain}
+
+    monkeypatch.setattr(abl, "build_features", build_spy)
+    summary, runs = abl.run(flights, weather, cfg, tz=_AIRPORTS, schedule=schedule,
+                            target_airports=TARGET_AIRPORTS, seeds=[0, 1, 2], fit=fake_fit)
+    assert seen == summary["checkpoint_h"].tolist() == [12, 6, 3, 1, 0.5]
+    assert len(runs) == 5 * len(cfg.val_months) * 3 * 2
+    assert set(runs["val_month"]) == set(cfg.val_months)
     for m in ["roc_auc", "pr_auc"]:
         for k in ["with_g5", "without_g5"]:
             assert summary[f"{m}_{k}_mean"].between(0, 1).all()

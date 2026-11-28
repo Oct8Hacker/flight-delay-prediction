@@ -1,27 +1,21 @@
 """G5 checkpoint ablation: how much do the rotation (``g5_``) features add at each checkpoint?
 
 For every checkpoint in the config (``checkpoint_hours`` + ``time_curve_hours``), build the
-feature table with ``build_features``, train the same classifier with and without the
-``g5_`` columns on the project's latest rolling-origin fold, and report ROC-AUC and PR-AUC with
-and without G5 and the gain, as mean ± std over the configured seeds.
+development feature table and train the same classifier with and without the ``g5_`` columns
+for every rolling-origin fold and configured seed. Report ROC-AUC, PR-AUC and their paired
+gains as mean ± sample standard deviation across folds and seeds.
 
 What it shows: the value of aircraft-rotation information against lead time. The earlier
 the checkpoint, the less of the aircraft's day has happened by T, so G5 has less to say. The
 curve shows how quickly that value builds as departure approaches.
 
 Protocol:
-- **The project split** (``flightdelay.split.make_splits``). Only development rows are used
-  (``window_start <= sched_dep_utc <= dev_end``): the gap day and the test period (May–June
-  2024) are never trained, validated or looked at. This is an analysis for the report, not a
-  test-set result.
-- Train/validation is the latest rolling-origin fold: validate on the last month in
-  ``val_months`` (2024-04), train on every development flight scheduled more than
-  ``fold_gap_days`` before that month starts. It is the same fold the model CV ends on.
-  Nothing is fitted on validation rows (no early stopping, no encoders, no thresholds).
-- Seeds change only the model's randomness (row and column subsampling). The split is fixed,
-  so the std is model variance, not data variance.
-- The gain is paired: with-G5 minus without-G5 for the same seed, then mean ± sample std
-  (ddof=1) over seeds.
+- ``flightdelay.split.make_splits`` supplies all development folds. Flight and schedule rows
+  after ``dev_end`` and weather observations after ``dev_end`` are excluded before feature building.
+- Each fold trains on the development rows before its training gap and validates on its
+  configured month. Model fitting and category selection use only that fold's training rows.
+- Each validation month and seed contributes one equally weighted pair of scores. The runs CSV
+  records both scores separately with the validation month, split sizes and validation late rate.
 
 The classifier sits behind ``fit_and_score`` so it can be replaced by the project's model
 pipeline without touching the rest.
@@ -61,21 +55,6 @@ def checkpoints(cfg: Config) -> list[float]:
     return sorted(set(cfg.checkpoint_hours) | set(cfg.time_curve_hours), reverse=True)
 
 
-def latest_fold(df: pd.DataFrame, cfg: Config) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """(train, validation) rows of the last rolling-origin fold of ``make_splits``: validation
-    = development flights in the last ``val_months`` month, training = development flights
-    scheduled more than ``fold_gap_days`` before it. Gap-day and test rows are in neither."""
-    splits = make_splits(df, cfg)
-    if not len(splits.dev_idx):
-        raise ValueError(f"no development rows ({cfg.window_start} <= sched_dep_utc <= {cfg.dev_end})")
-    train_idx, val_idx = splits.folds[-1]
-    train, val = df.iloc[train_idx], df.iloc[val_idx]
-    if train.empty or val.empty:
-        raise ValueError(f"empty split: {len(train)} train / {len(val)} validation rows "
-                         f"(validation month {cfg.val_months[-1]})")
-    return train, val
-
-
 def feature_sets(df: pd.DataFrame) -> tuple[list[str], list[str]]:
     """(all ``g1_``-``g5_`` features, the same without ``g5_``)."""
     feats = [c for c in df.columns if c[:3] in {"g1_", "g2_", "g3_", "g4_", "g5_"}]
@@ -98,8 +77,9 @@ def fit_and_score(X_train: pd.DataFrame, y_train: pd.Series, X_val: pd.DataFrame
 
     if y_val.nunique() < 2:
         raise ValueError("validation split must contain both classes")
-    X_val = X_val.copy()
+    X_train, X_val = X_train.copy(), X_val.copy()
     for c in X_train.select_dtypes("category"):
+        X_train[c] = X_train[c].cat.remove_unused_categories()
         X_val[c] = pd.Categorical(X_val[c].astype(object), categories=X_train[c].cat.categories)
     model = LGBMClassifier(
         n_estimators=300, learning_rate=0.05, num_leaves=31, min_child_samples=50,
@@ -114,32 +94,46 @@ def fit_and_score(X_train: pd.DataFrame, y_train: pd.Series, X_val: pd.DataFrame
 
 def ablate_checkpoint(df: pd.DataFrame, checkpoint_h: float, seeds: Sequence[int], *,
                       cfg: Config, fit: FitAndScore = fit_and_score) -> pd.DataFrame:
-    """One row per (seed, with/without G5) for one checkpoint's feature table, trained and
-    validated on the latest fold of the project split (development rows only)."""
-    train, val = latest_fold(df, cfg)
+    """One row per (validation month, seed, with/without G5) at this checkpoint."""
+    splits = make_splits(df, cfg)
+    if not len(splits.dev_idx):
+        raise ValueError(f"no development rows ({cfg.window_start} <= sched_dep_utc <= {cfg.dev_end})")
+    for month, (train_idx, val_idx) in zip(cfg.val_months, splits.folds, strict=True):
+        if not len(train_idx) or not len(val_idx):
+            raise ValueError(f"empty split: {len(train_idx)} train / {len(val_idx)} validation rows "
+                             f"(validation month {month})")
+
     with_g5, without_g5 = feature_sets(df)
     rows = []
-    for seed in seeds:
-        for g5, cols in [(True, with_g5), (False, without_g5)]:
-            scores = fit(train[cols], train["late"], val[cols], val["late"], seed)
-            rows.append({"checkpoint_h": checkpoint_h, "seed": seed, "g5": g5, **scores,
-                         "n_train": len(train), "n_val": len(val),
-                         "val_late_rate": float(val["late"].mean())})
+    for month, (train_idx, val_idx) in zip(cfg.val_months, splits.folds, strict=True):
+        train, val = df.iloc[train_idx], df.iloc[val_idx]
+        val_late_rate = float(val["late"].mean())
+        for seed in seeds:
+            for g5, cols in [(True, with_g5), (False, without_g5)]:
+                scores = fit(train[cols], train["late"], val[cols], val["late"], seed)
+                rows.append({"checkpoint_h": checkpoint_h, "val_month": month, "seed": seed,
+                             "g5": g5, **scores, "n_train": len(train), "n_val": len(val),
+                             "val_late_rate": val_late_rate})
     return pd.DataFrame(rows)
 
 
 def summarize(runs: pd.DataFrame) -> pd.DataFrame:
-    """One row per checkpoint (longest first): mean/std with G5, without G5, and the paired gain."""
+    """Mean and sample standard deviation per checkpoint, paired by month and seed."""
     out = []
     for h, grp in runs.groupby("checkpoint_h"):
-        w = grp.loc[grp["g5"]].set_index("seed").sort_index()
-        wo = grp.loc[~grp["g5"]].set_index("seed").sort_index()
-        row = {"checkpoint_h": h, "n_seeds": len(w)}
+        keys = ["val_month", "seed"]
+        w = grp.loc[grp["g5"]].set_index(keys).sort_index()
+        wo = grp.loc[~grp["g5"]].set_index(keys).sort_index()
+        if not w.index.is_unique or not wo.index.is_unique:
+            raise ValueError(f"T-{h:g}h has duplicate runs for a validation month and seed")
+        if not w.index.equals(wo.index):
+            raise ValueError(f"T-{h:g}h has unmatched with-G5 and without-G5 runs")
+        row = {"checkpoint_h": h, "n_folds": grp["val_month"].nunique(),
+               "n_seeds": grp["seed"].nunique(), "n_pairs": len(w)}
         for m in METRICS:
             for name, s in [("with_g5", w[m]), ("without_g5", wo[m]), ("gain", w[m] - wo[m])]:
                 row[f"{m}_{name}_mean"] = s.mean()
                 row[f"{m}_{name}_std"] = s.std(ddof=1)
-        row.update({k: grp[k].iloc[0] for k in ["n_train", "n_val", "val_late_rate"]})
         out.append(row)
     return pd.DataFrame(out).sort_values("checkpoint_h", ascending=False, ignore_index=True)
 
@@ -150,19 +144,19 @@ def format_table(summary: pd.DataFrame) -> str:
         return f"{r[key + '_mean']:{sign}.3f} ± {r[key + '_std']:.3f}"
 
     head = ("| T-h | ROC-AUC +G5 | ROC-AUC −G5 | ΔROC-AUC | PR-AUC +G5 | PR-AUC −G5 | ΔPR-AUC "
-            "| n train | n val | val late rate |")
+            "| Folds | Seeds | Paired runs |")
     lines = [head, "|" + "---|" * (head.count("|") - 1)]
     for _, r in summary.iterrows():
         lines.append(
             f"| {r['checkpoint_h']:g} | {cell(r, 'roc_auc_with_g5')} | {cell(r, 'roc_auc_without_g5')} "
             f"| {cell(r, 'roc_auc_gain', '+')} | {cell(r, 'pr_auc_with_g5')} "
             f"| {cell(r, 'pr_auc_without_g5')} | {cell(r, 'pr_auc_gain', '+')} "
-            f"| {int(r['n_train'])} | {int(r['n_val'])} | {r['val_late_rate']:.3f} |")
+            f"| {int(r['n_folds'])} | {int(r['n_seeds'])} | {int(r['n_pairs'])} |")
     return "\n".join(lines)
 
 
 def plot_gain(summary: pd.DataFrame, path: Path, title_note: str = "") -> Path:
-    """PR-AUC gain from G5 (mean ± std over seeds) against checkpoint hours."""
+    """PR-AUC gain from G5 (mean ± std across folds and seeds) against checkpoint hours."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -185,8 +179,7 @@ def plot_gain(summary: pd.DataFrame, path: Path, title_note: str = "") -> Path:
     ax.invert_xaxis()  # time runs toward departure, left to right
     ax.set_xlabel("Checkpoint: hours before scheduled departure", color=ink2)
     ax.set_ylabel("PR-AUC gain from G5 (with − without)", color=ink2)
-    n = int(summary["n_seeds"].iloc[0])
-    ax.set_title(f"PR-AUC gain from rotation features (G5), mean ± std over {n} seeds"
+    ax.set_title("PR-AUC gain from G5 (mean ± std across folds and seeds)"
                  + (f"\n{title_note}" if title_note else ""), fontsize=10, color=ink, loc="left")
     ax.grid(axis="y", color=grid, linewidth=0.8)
     for side in ["top", "right"]:
@@ -206,7 +199,11 @@ def run(flights: pd.DataFrame, weather: pd.DataFrame, cfg: Config, *, tz: Mappin
         seeds: Sequence[int] | None = None, hours: Sequence[float] | None = None,
         fit: FitAndScore = fit_and_score
         ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """(summary per checkpoint, raw per-seed runs)."""
+    """(summary per checkpoint, raw per-fold and per-seed runs)."""
+    flights = flights.loc[flights["sched_dep_utc"].between(cfg.window_start, cfg.dev_end)]
+    weather = weather.loc[weather["obs_utc"].le(cfg.dev_end)]
+    if schedule is not None:
+        schedule = schedule.loc[schedule["sched_dep_utc"].le(cfg.dev_end)]
     seeds = list(cfg.seeds if seeds is None else seeds)
     parts = []
     for h in hours or checkpoints(cfg):
@@ -229,12 +226,16 @@ def _real_inputs(cfg: Config):
     from flightdelay.data.airports import load_airports
 
     interim = cfg.paths["interim"]
-    flights = pd.read_parquet(interim / "flights.parquet")
-    weather = pd.read_parquet(interim / "weather.parquet")
     sched = interim / "schedule.parquet"
     if not sched.is_file():
         raise FileNotFoundError(f"{sched} is missing: run `python scripts/build_dataset.py --stage clean` first")
-    schedule = pd.read_parquet(sched)
+    flights = pd.read_parquet(interim / "flights.parquet", filters=[
+        ("sched_dep_utc", ">=", cfg.window_start), ("sched_dep_utc", "<=", cfg.dev_end),
+    ])
+    weather = pd.read_parquet(interim / "weather.parquet", filters=[
+        ("obs_utc", "<=", cfg.dev_end),
+    ])
+    schedule = pd.read_parquet(sched, filters=[("sched_dep_utc", "<=", cfg.dev_end)])
     airports = load_airports(cfg)
     return flights, weather, dict(zip(airports["iata"], airports["tz"])), schedule, None
 
@@ -254,7 +255,11 @@ def main() -> None:
         from tests.fixtures.stub_builders import install_stubs
         from tests.fixtures.synthetic import _AIRPORTS, make_synthetic_flights, make_synthetic_weather
 
-        flights = make_synthetic_flights(n_days=60, n_airports=6, n_tails=80)
+        first = pd.Timestamp(cfg.val_months[0])
+        start = first - pd.Timedelta(days=cfg.fold_gap_days + 14)
+        end = pd.Timestamp(cfg.val_months[-1]) + pd.offsets.MonthBegin()
+        flights = make_synthetic_flights(start=str(start.date()), n_days=(end - start).days,
+                                         n_airports=6, n_tails=12)
         weather = make_synthetic_weather(flights)
         suffix, note = "_synthetic", "SYNTHETIC data, G3/G4 stand-ins: pipeline check, not a result"
         with pytest.MonkeyPatch.context() as mp:
@@ -268,7 +273,7 @@ def main() -> None:
     csv, png = save(summary, TABLES / f"{NAME}{suffix}.csv", FIGURES / f"{NAME}{suffix}.png", note)
     runs.to_csv(TABLES / f"{NAME}{suffix}_runs.csv", index=False, float_format="%.6f")
     print(format_table(summary))
-    logging.info("Saved %s, %s and the per-seed runs", csv, png)
+    logging.info("Saved %s, %s and the per-fold and per-seed runs", csv, png)
 
 
 if __name__ == "__main__":
