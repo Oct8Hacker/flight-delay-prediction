@@ -87,6 +87,16 @@ Airports reference,iata,OurAirports + timezonefinder,static,"Airport code, refer
 Airports reference,lat,OurAirports + timezonefinder,static,"Airport location, reference data."
 Airports reference,lon,OurAirports + timezonefinder,static,"Airport location, reference data."
 Airports reference,tz,OurAirports + timezonefinder,static,IANA time zone used to convert local schedule times to UTC.
+G1 Schedule,g1_hour_local,"BTS schedule: CRSDepTime, origin time zone",known-in-advance,Scheduled departure hour in the origin's local time; fixed when the schedule is published.
+G1 Schedule,g1_dow,"BTS schedule: CRSDepTime, origin time zone",known-in-advance,Local day of week of the scheduled departure (Mon=0); calendar fact known in advance.
+G1 Schedule,g1_month,"BTS schedule: CRSDepTime, origin time zone",known-in-advance,Local month of the scheduled departure; calendar fact known in advance.
+G1 Schedule,g1_days_to_next_holiday,US federal holiday calendar (python-holidays),known-in-advance,Days until the next US federal holiday (capped at 8); holiday dates are fixed in advance.
+G1 Schedule,g1_days_since_holiday,US federal holiday calendar (python-holidays),known-in-advance,Days since the last US federal holiday (capped at 8); holiday dates are fixed in advance.
+G1 Schedule,g1_carrier,BTS schedule: Reporting_Airline,static,Reporting (operating) carrier of the flight; identity fixed in the schedule.
+G1 Schedule,g1_origin,BTS schedule: Origin,static,Departure airport; identity fixed in the schedule.
+G1 Schedule,g1_dest,BTS schedule: Dest,static,Arrival airport; identity fixed in the schedule.
+G1 Schedule,g1_distance,BTS schedule: Distance,known-in-advance,Great-circle route distance; property of the scheduled route.
+G1 Schedule,g1_sched_block_min,BTS schedule: CRSElapsedTime,known-in-advance,Scheduled gate-to-gate time; published with the schedule (padding is a known airline choice).
 G2 History,g2_rate_carrier,BTS cleaned departures: carrier,observed-by-T,Only actual departures in the 90 completed UTC days before the checkpoint supply the group and network prior; test rows use the frozen development snapshot.
 G2 History,g2_rate_origin,BTS cleaned departures: origin,observed-by-T,Only actual departures in the 90 completed UTC days before the checkpoint supply the group and network prior; test rows use the frozen development snapshot.
 G2 History,g2_rate_route,"BTS cleaned departures: origin, dest",observed-by-T,Only actual departures in the 90 completed UTC days before the checkpoint supply the group and network prior; test rows use the frozen development snapshot.

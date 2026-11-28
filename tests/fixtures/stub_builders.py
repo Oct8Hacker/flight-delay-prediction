@@ -1,4 +1,5 @@
-"""Stand-in G1-G4 builders for testing the dataset build before the real ones are merged.
+"""Stand-in G3 and G4 builders for testing the dataset build until the real ones merge
+(G3 congestion: PR #19, G4 weather: PR #18). G1, G2 and G5 are the real builders.
 
 Each stub has the plan's signature, returns ``gX_`` columns aligned to ``targets.index`` with
 ``asof__`` stamps, and defines ``GX_AUDIT_ROWS``, so it exercises the same contract as the
@@ -14,11 +15,9 @@ import types
 import numpy as np
 import pandas as pd
 
-from flightdelay.features.leak import asof_col, known_in_advance
+from flightdelay.features.leak import asof_col
 
 STUB_MODULES = {
-    "G1": "flightdelay.features.schedule",
-    "G2": "flightdelay.features.history",
     "G3": "flightdelay.features.congestion",
     "G4": "flightdelay.features.weather",
 }
@@ -26,46 +25,6 @@ STUB_MODULES = {
 
 def _ns(s: pd.Series) -> np.ndarray:
     return s.dt.tz_convert("UTC").dt.tz_localize(None).to_numpy(dtype="datetime64[ns]")
-
-
-def build_g1_schedule(targets, *, tz):
-    """Schedule-only columns (known in advance). Same signature as the real G1 (PR #14):
-    ``tz`` maps origin IATA -> IANA zone, for the origin-local hour."""
-    out = pd.DataFrame(index=targets.index)
-    for c in ["carrier", "origin", "dest"]:
-        out[f"g1_{c}"] = targets[c].astype("category")
-    out["g1_distance"] = targets["distance"].astype("float32")
-    out["g1_sched_block_min"] = targets["crs_elapsed_min"].astype("float32")
-    hour = pd.Series(0, index=targets.index, dtype="int8")
-    for zone, idx in targets.groupby(targets["origin"].map(tz), sort=False).groups.items():
-        hour.loc[idx] = targets.loc[idx, "sched_dep_utc"].dt.tz_convert(zone).dt.hour.astype("int8")
-    out["g1_hour_local"] = hour
-    for c in list(out.columns):
-        out[asof_col(c)] = known_in_advance(targets.index)
-    return out
-
-
-G1_AUDIT_ROWS = [(c, "stub: schedule", "known-in-advance", "stub")
-                 for c in ["g1_carrier", "g1_origin", "g1_dest", "g1_distance",
-                           "g1_sched_block_min", "g1_hour_local"]]
-
-
-def build_g2_history(targets, flights, T, *, cfg=None):
-    """Network late rate over flights that departed before floor_day(T)."""
-    done = flights.dropna(subset=["actual_dep_utc"]).sort_values("actual_dep_utc")
-    dep = _ns(done["actual_dep_utc"])
-    cum_late = np.concatenate([[0], np.cumsum(done["late"].to_numpy(dtype="int64"))])
-    n = np.searchsorted(dep, _ns(T.dt.floor("D")), side="left")  # departures strictly before
-    rate = np.where(n > 0, cum_late[n] / np.maximum(n, 1), np.nan)
-    stamp = pd.Series(pd.NaT, index=targets.index, dtype="datetime64[ns, UTC]")
-    has = n > 0
-    stamp[has] = pd.to_datetime(dep[n[has] - 1]).tz_localize("UTC")
-    out = pd.DataFrame({"g2_rate_network": rate.astype("float32")}, index=targets.index)
-    out[asof_col("g2_rate_network")] = stamp
-    return out
-
-
-G2_AUDIT_ROWS = [("g2_rate_network", "stub: departures before floor_day(T)", "observed-by-T", "stub")]
 
 
 def build_g3_congestion(targets, flights, T, window_h=3):
@@ -111,14 +70,12 @@ G4_AUDIT_ROWS = [("g4_wind_kt", "stub: METAR", "observed-by-T", "stub"),
                  ("g4_wx_missing", "stub: METAR", "observed-by-T", "stub")]
 
 _STUBS = {
-    "G1": (build_g1_schedule, G1_AUDIT_ROWS),
-    "G2": (build_g2_history, G2_AUDIT_ROWS),
     "G3": (build_g3_congestion, G3_AUDIT_ROWS),
     "G4": (build_g4_weather, G4_AUDIT_ROWS),
 }
 
 
-def install_stubs(monkeypatch, groups=("G1", "G2", "G3", "G4"), **overrides):
+def install_stubs(monkeypatch, groups=("G3", "G4"), **overrides):
     """Register stub modules under the real builder module names for one test.
 
     ``overrides`` replaces a group's builder or audit rows, e.g. ``G3=(fn, rows)``.
