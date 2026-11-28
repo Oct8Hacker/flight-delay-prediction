@@ -129,7 +129,18 @@ Types: **known-in-advance** (published schedule/calendar), **observed-by-T** (an
 
 ## G1 Schedule
 
-_To be filled by the G1 owner: add `G1_AUDIT_ROWS` to `src/flightdelay/features/schedule.py`._
+| column | type | justification | source |
+|---|---|---|---|
+| `g1_hour_local` | known-in-advance | Scheduled departure hour in the origin's local time; fixed when the schedule is published. | BTS schedule: CRSDepTime, origin time zone |
+| `g1_dow` | known-in-advance | Local day of week of the scheduled departure (Mon=0); calendar fact known in advance. | BTS schedule: CRSDepTime, origin time zone |
+| `g1_month` | known-in-advance | Local month of the scheduled departure; calendar fact known in advance. | BTS schedule: CRSDepTime, origin time zone |
+| `g1_days_to_next_holiday` | known-in-advance | Days until the next US federal holiday (capped at 8); holiday dates are fixed in advance. | US federal holiday calendar (python-holidays) |
+| `g1_days_since_holiday` | known-in-advance | Days since the last US federal holiday (capped at 8); holiday dates are fixed in advance. | US federal holiday calendar (python-holidays) |
+| `g1_carrier` | static | Reporting (operating) carrier of the flight; identity fixed in the schedule. | BTS schedule: Reporting_Airline |
+| `g1_origin` | static | Departure airport; identity fixed in the schedule. | BTS schedule: Origin |
+| `g1_dest` | static | Arrival airport; identity fixed in the schedule. | BTS schedule: Dest |
+| `g1_distance` | known-in-advance | Great-circle route distance; property of the scheduled route. | BTS schedule: Distance |
+| `g1_sched_block_min` | known-in-advance | Scheduled gate-to-gate time; published with the schedule (padding is a known airline choice). | BTS schedule: CRSElapsedTime |
 
 ## G2 History
 
