@@ -3,6 +3,10 @@
 Each check is shown passing on an honest builder and failing on a deliberately leaky one,
 so a green run means the check can actually catch the leak it is meant to catch.
 """
+import datetime
+import zoneinfo
+
+import dateutil.tz
 import numpy as np
 import pandas as pd
 import pytest
@@ -43,16 +47,51 @@ def _frame(values, asof, T=T0):
 # ---------------------------------------------------------------- time helpers
 
 
-@pytest.mark.parametrize("values, expected", [
-    (pd.to_datetime(["2024-03-06 12:00"]).tz_localize("UTC"), True),
-    (pd.to_datetime(["2024-03-06 12:00"]).tz_localize("UTC").astype("datetime64[s, UTC]"), True),
-    (pd.to_datetime(["2024-03-06 12:00"]), False),                                     # naive
-    (pd.to_datetime(["2024-01-06 12:00"]).tz_localize("Europe/London"), False),        # UTC offset, not UTC
-    (pd.to_datetime(["2024-03-06 12:00"]).tz_localize("America/Chicago"), False),
-    (["2024-03-06 12:00Z"], False),                                                    # strings
-])
-def test_is_utc(values, expected):
-    assert is_utc(pd.Series(values)) is expected
+_NAIVE = pd.to_datetime(["2024-01-06 12:00", "2024-07-06 12:00"])  # winter and summer
+
+
+_GENUINE_UTC = [
+    pytest.param("UTC", id="pandas 'UTC'"),
+    pytest.param("Etc/UTC", id="'Etc/UTC'"),
+    pytest.param(zoneinfo.ZoneInfo("UTC"), id="ZoneInfo('UTC')"),
+    pytest.param(zoneinfo.ZoneInfo("Etc/UTC"), id="ZoneInfo('Etc/UTC')"),
+    pytest.param(datetime.timezone.utc, id="datetime.timezone.utc"),
+    pytest.param(dateutil.tz.UTC, id="dateutil tz.UTC"),
+]
+
+
+@pytest.mark.parametrize("tz", _GENUINE_UTC)
+def test_is_utc_accepts_every_utc_representation(tz):
+    assert is_utc(pd.Series(_NAIVE.tz_localize(tz)))
+
+
+@pytest.mark.parametrize("tz", ["UTC", "Etc/UTC"])
+def test_is_utc_accepts_any_resolution(tz):
+    assert is_utc(pd.Series(_NAIVE.tz_localize(tz)).astype(f"datetime64[s, {tz}]"))
+
+
+def test_is_utc_accepts_pytz_utc():
+    pytz = pytest.importorskip("pytz")
+    assert is_utc(pd.Series(_NAIVE.tz_localize(pytz.utc)))
+
+
+@pytest.mark.parametrize("tz", ["Europe/London", "Etc/GMT", "GMT", "America/Chicago", "Etc/GMT+5", "Asia/Kolkata"])
+def test_is_utc_rejects_other_zones_even_at_a_zero_offset(tz):
+    # Europe/London and GMT are at UTC+0 in winter but are not UTC
+    assert not is_utc(pd.Series(_NAIVE.tz_localize(tz)))
+
+
+@pytest.mark.parametrize("values", [_NAIVE, ["2024-03-06 12:00Z"], [1.0]], ids=["naive", "strings", "floats"])
+def test_is_utc_rejects_values_without_a_time_zone(values):
+    assert not is_utc(pd.Series(values))
+
+
+@pytest.mark.parametrize("tz", ["Etc/UTC", "UTC"])
+def test_aligned_T_returns_canonical_utc(tz):
+    T = pd.Series(_NAIVE.tz_localize(tz), index=[1, 2])
+    out = aligned_T(T, pd.Index([2, 1]))
+    assert str(out.dt.tz) == "UTC"
+    assert out.tolist() == [T[2], T[1]]
 
 
 def test_aligned_T_reindexes_to_the_feature_rows():

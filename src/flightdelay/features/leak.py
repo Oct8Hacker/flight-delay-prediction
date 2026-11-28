@@ -46,9 +46,11 @@ never be fed to a model by mistake. ``build_features`` checks them, then drops t
 """
 from __future__ import annotations
 
+import datetime
 import warnings
 from collections.abc import Callable, Hashable, Mapping, Sequence
 
+import dateutil.tz
 import numpy as np
 import pandas as pd
 
@@ -96,13 +98,30 @@ def strip_asof(df: pd.DataFrame) -> pd.DataFrame:
     return df.drop(columns=[c for c in df.columns if c.startswith(ASOF_PREFIX)])
 
 
-def is_utc(s: pd.Series) -> bool:
-    """Whether ``s`` holds tz-aware timestamps in UTC (``datetime64[..., UTC]``).
+# The tz database's names for UTC itself (all links to Etc/UTC). Etc/GMT and GMT are a separate
+# zone, so they are not accepted, and neither is any zone that is merely at UTC+0 sometimes.
+_UTC_NAMES = frozenset({"UTC", "Etc/UTC", "UCT", "Etc/UCT", "Universal", "Etc/Universal",
+                        "Zulu", "Etc/Zulu"})
 
-    Naive timestamps and other time zones (even ones equal to UTC right now, such as
-    ``Europe/London`` in winter) are rejected: checkpoints and event times must be UTC.
+
+def _tz_is_utc(tz) -> bool:
+    if tz is datetime.timezone.utc or isinstance(tz, dateutil.tz.tzutc):
+        return True
+    # zoneinfo has .key, pytz has .zone; pandas' own "UTC" and fixed UTC+0 print as "UTC"
+    name = getattr(tz, "key", None) or getattr(tz, "zone", None) or str(tz)
+    return name in _UTC_NAMES
+
+
+def is_utc(s: pd.Series) -> bool:
+    """Whether ``s`` holds tz-aware timestamps in UTC, at any resolution.
+
+    Every genuine UTC representation is accepted: pandas ``"UTC"``, ``"Etc/UTC"`` and the
+    other tz-database names for UTC, ``zoneinfo.ZoneInfo("UTC")`` / ``ZoneInfo("Etc/UTC")``,
+    ``datetime.timezone.utc``, ``dateutil.tz.UTC`` and ``pytz.utc``. Naive timestamps and every
+    other zone are rejected, including ones at UTC+0 for part of the year (``Europe/London``)
+    or always (``Etc/GMT``): checkpoints and event times must be UTC.
     """
-    return isinstance(s.dtype, pd.DatetimeTZDtype) and str(s.dtype.tz) == "UTC"
+    return isinstance(s.dtype, pd.DatetimeTZDtype) and _tz_is_utc(s.dtype.tz)
 
 
 def aligned_T(T: pd.Series, index: pd.Index) -> pd.Series:
@@ -111,6 +130,7 @@ def aligned_T(T: pd.Series, index: pd.Index) -> pd.Series:
     Raises ``ValueError`` if ``T`` is not tz-aware UTC (:func:`is_utc`), if any label of
     ``index`` has no entry in ``T``, or if any of those entries is missing (NaT). Builders call
     it first, so a misaligned or partial ``T`` fails loudly instead of yielding NaN features.
+    The result is always in pandas' canonical ``"UTC"``, whichever UTC alias ``T`` used.
     """
     if not is_utc(T):
         raise ValueError(f"T must be tz-aware UTC timestamps, got {T.dtype}")
@@ -119,7 +139,7 @@ def aligned_T(T: pd.Series, index: pd.Index) -> pd.Series:
     T = T.reindex(index)
     if T.isna().any():
         raise ValueError("T is missing for some feature rows")
-    return T
+    return T.dt.tz_convert("UTC")  # one spelling of UTC downstream, whatever alias came in
 
 
 # Old private names, kept so #18 (G4 weather), which imports them, keeps working.
