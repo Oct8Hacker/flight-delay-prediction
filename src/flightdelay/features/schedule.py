@@ -59,7 +59,7 @@ G1_AUDIT_ROWS: list[tuple[str, str, str, str]] = [
     ("g1_days_since_holiday", "US federal holiday calendar (python-holidays)", "known-in-advance",
      "Days since the last US federal holiday (capped at 8); holiday dates are fixed in advance."),
     ("g1_carrier", f"{_SRC}: Reporting_Airline", "static",
-     "Marketing carrier of the flight; identity fixed in the schedule."),
+     "Reporting (operating) carrier of the flight; identity fixed in the schedule."),
     ("g1_origin", f"{_SRC}: Origin", "static", "Departure airport; identity fixed in the schedule."),
     ("g1_dest", f"{_SRC}: Dest", "static", "Arrival airport; identity fixed in the schedule."),
     ("g1_distance", f"{_SRC}: Distance", "known-in-advance",
@@ -78,10 +78,13 @@ def _local_times(targets: pd.DataFrame, tz: Mapping[str, str]) -> pd.Series:
     missing = sorted(set(origins.dropna().unique()) - set(tz))
     if missing:
         raise ValueError(f"no time zone for origin airport(s): {missing}")
-    local = pd.Series(pd.NaT, index=targets.index, dtype="datetime64[ns]")
-    for airport, rows in origins.groupby(origins, observed=True).groups.items():
-        local.loc[rows] = t.loc[rows].dt.tz_convert(tz[airport]).dt.tz_localize(None)
-    return local
+    # work by position, not label: a duplicated index label must never pull in another row's zone
+    local = np.full(len(targets), np.datetime64("NaT", "ns"), dtype="datetime64[ns]")
+    codes = origins.to_numpy(dtype=object, na_value=None)
+    for airport in set(codes) - {None}:
+        pos = np.flatnonzero(codes == airport)
+        local[pos] = t.iloc[pos].dt.tz_convert(tz[airport]).dt.tz_localize(None).to_numpy()
+    return pd.Series(local, index=targets.index)
 
 
 def _holiday_distances(local_days: pd.Series) -> tuple[np.ndarray, np.ndarray]:

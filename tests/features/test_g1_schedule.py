@@ -148,3 +148,14 @@ def test_g1_passes_shared_leak_checks():
     leak.assert_no_future_dependence(
         lambda t, e, T_: build_g1_schedule(t, tz=TZ), flights, flights, T, sample=10, tz=TZ
     )
+
+
+def test_g1_duplicate_index_labels_keep_each_rows_timezone():
+    # same instant, two origins, duplicate index labels: each row must use its own origin's zone
+    a = _one("ORD", "2024-03-10 08:30")
+    b = _one("LAX", "2024-03-10 08:30")
+    targets = pd.concat([a, b])
+    targets.index = [0, 0]
+    out = build_g1_schedule(targets, tz=TZ)
+    assert list(out.index) == [0, 0]
+    assert out["g1_hour_local"].tolist() == [3, 0]  # CDT 03:30, PST 00:30
