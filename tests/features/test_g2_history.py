@@ -77,3 +77,22 @@ def test_g2_passes_shared_leak_checks():
         leak.assert_asof_before_T(build_g2_history(targets, flights, checkpoint), checkpoint)
         leak.assert_no_future_dependence(build_g2_history, targets, flights, checkpoint,
                                          leak.FLIGHT_OUTCOMES, sample=4, tz=_AIRPORTS)
+
+def test_midnight_checkpoint_and_custom_development_end():
+    from dataclasses import replace
+
+    from flightdelay.config import load_config
+    from flightdelay.features.history import build_g2_history
+
+    cfg = replace(load_config(), dev_end=pd.Timestamp("2024-04-27 23:59:59Z"))
+    dates = pd.to_datetime(["2024-04-25 01:00Z", "2024-04-26 23:59Z",
+                            "2024-04-27 00:00Z", "2024-04-30 01:00Z"])
+    events = pd.DataFrame({"actual_dep_utc": dates, "sched_dep_utc": dates.normalize(),
+                           "late": [0, 1, 1, 0], "carrier": "AA", "origin": "DEN", "dest": "ORD"})
+    T = pd.Series(pd.to_datetime(["2024-04-26 23:59Z", "2024-04-27 00:00Z", "2024-05-02 00:00Z"]))
+    targets = events.iloc[:3].copy()
+    targets["sched_dep_utc"] = T.dt.ceil("D")
+    result = build_g2_history(targets, events, T, cfg=cfg)
+    for col in result.filter(regex="^g2_"):
+        np.testing.assert_allclose(result[col], [0, 0.5, 2 / 3])
+        assert result["asof__" + col].tolist() == [dates[0], dates[1], cfg.dev_end]

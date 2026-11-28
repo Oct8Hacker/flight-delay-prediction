@@ -2,6 +2,8 @@
 
 import pandas as pd
 
+from flightdelay.config import Config, load_config
+
 
 def _window_counts(history, queries, keys, days):
     """Count departures in [day - days, day) using differences of cumulative totals."""
@@ -24,15 +26,14 @@ def _window_counts(history, queries, keys, days):
     totals = distinct.join(before(0) - before(days))
     return queries.merge(totals, on=[*keys, "day"], how="left", validate="many_to_one")[columns]
 
-def build_g2_history(targets, flights, T):
+def build_g2_history(targets, flights, T, *, cfg: Config | None = None):
     """Smooth each group's rate towards the observable network rate in the same window.
 
     A previously unseen group inherits the network rate. An empty network window
     yields NaN because no historical estimate is available.
     """
-    from flightdelay.config import load_config
-
-    cfg = load_config()
+    if cfg is None:
+        cfg = load_config()
     keys = ["carrier", "origin", "dest"]
     # All post-development checkpoints use the same final development snapshot.
     eligible = flights.actual_dep_utc.le(cfg.dev_end) & flights.late.notna()
