@@ -76,3 +76,7 @@ G2 History,g2_rate_carrier,BTS cleaned departures: carrier,observed-by-T,Only ac
 G2 History,g2_rate_origin,BTS cleaned departures: origin,observed-by-T,Only actual departures in the 90 completed UTC days before the checkpoint supply the group and network prior; test rows use the frozen development snapshot.
 G2 History,g2_rate_route,"BTS cleaned departures: origin, dest",observed-by-T,Only actual departures in the 90 completed UTC days before the checkpoint supply the group and network prior; test rows use the frozen development snapshot.
 G2 History,g2_rate_carrier_origin_hour,"BTS cleaned departures: carrier, origin, scheduled UTC departure hour",observed-by-T,Only actual departures in the 90 completed UTC days before the checkpoint supply the group and network prior; test rows use the frozen development snapshot.
+G3 Congestion,g3_deps_last3h,BTS raw schedule: origin and actual departure,observed-by-T,"Count other departures from the target origin in (T - window, T]."
+G3 Congestion,g3_mean_delay_last3h,BTS raw schedule: scheduled and actual departure,observed-by-T,Average the signed delays of those observed departures.
+G3 Congestion,g3_late_share_last3h,BTS raw schedule: scheduled and actual departure,observed-by-T,Share of those observed departures delayed by at least the late threshold.
+G3 Congestion,g3_dest_arr_late_share_last3h,BTS raw schedule: destination and arrival times,observed-by-T,"Share of other arrivals at the target origin in (T - window, T] delayed by at least the late threshold."

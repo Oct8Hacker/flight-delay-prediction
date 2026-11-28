@@ -117,7 +117,12 @@ _To be filled by the G1 owner: add `G1_AUDIT_ROWS` to `src/flightdelay/features/
 
 ## G3 Congestion
 
-_To be filled by the G3 owner: add `G3_AUDIT_ROWS` to `src/flightdelay/features/congestion.py`._
+| column | type | justification | source |
+|---|---|---|---|
+| `g3_deps_last3h` | observed-by-T | Count other departures from the target origin in (T - window, T]. | BTS raw schedule: origin and actual departure |
+| `g3_mean_delay_last3h` | observed-by-T | Average the signed delays of those observed departures. | BTS raw schedule: scheduled and actual departure |
+| `g3_late_share_last3h` | observed-by-T | Share of those observed departures delayed by at least the late threshold. | BTS raw schedule: scheduled and actual departure |
+| `g3_dest_arr_late_share_last3h` | observed-by-T | Share of other arrivals at the target origin in (T - window, T] delayed by at least the late threshold. | BTS raw schedule: destination and arrival times |
 
 ## G4 Weather
 
