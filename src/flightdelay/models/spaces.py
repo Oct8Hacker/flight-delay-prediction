@@ -89,3 +89,15 @@ def _lightgbm(trial):
 
 
 SEARCH_SPACES["lightgbm"] = _lightgbm
+
+
+def _catboost(trial):
+    return {
+        "iterations": trial.suggest_int("iterations", 100, 400, step=50),
+        "learning_rate": trial.suggest_float("learning_rate", 0.02, 0.2, log=True),
+        "depth": trial.suggest_int("depth", 4, 8),
+        "l2_leaf_reg": trial.suggest_float("l2_leaf_reg", 0.1, 10.0, log=True),
+    }
+
+
+SEARCH_SPACES["catboost"] = _catboost

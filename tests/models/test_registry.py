@@ -133,6 +133,38 @@ def test_lightgbm_uses_congestion_and_training_airport_categories(native_categor
     np.testing.assert_allclose(model.predict_proba(future).sum(axis=1), 1)
 
 
+def test_catboost_uses_congestion_with_unseen_and_missing_airports(native_category_examples):
+    from optuna.trial import FixedTrial
+
+    from flightdelay.models.spaces import SEARCH_SPACES
+
+    tuned = {"iterations": 150, "learning_rate": 0.1, "depth": 5, "l2_leaf_reg": 2.0}
+    params = SEARCH_SPACES["catboost"](FixedTrial(tuned))
+    model = build_model("catboost", {**params, "thread_count": 1}, seed=17)
+    training, late, future = native_category_examples
+    model.fit(training, late)
+
+    classifier = model["model"]
+    assert {key: classifier.get_params()[key] for key in tuned} == tuned
+    assert classifier.random_seed_ == 17
+    assert classifier.get_cat_feature_indices() == [training.columns.get_loc("g1_origin")]
+    future_airports = model["preprocess"].transform(future)["g1_origin"]
+    assert future_airports.iloc[:3].tolist() == ["ORD", "ORD", "PHX"]
+    assert future_airports.notna().all()
+    np.testing.assert_array_equal(model.predict(future), [0, 1, 1, 1])
+    np.testing.assert_allclose(model.predict_proba(future).sum(axis=1), 1)
+
+
+def test_catboost_accepts_numeric_only_feature_groups(native_category_examples):
+    training, late, future = native_category_examples
+    columns = ["g3_overdue_now"]
+    model = build_model("catboost", {"iterations": 5, "thread_count": 1}, seed=17)
+    model.fit(training[columns], late)
+
+    assert model["model"].get_cat_feature_indices() == []
+    np.testing.assert_array_equal(model.predict(future[columns]), [0, 1, 1, 1])
+
+
 def test_logreg_scaler_uses_training_rows_only(features):
     model = build_model("logreg", {}, 0)
     model.fit(features, np.arange(len(features)) % 2)

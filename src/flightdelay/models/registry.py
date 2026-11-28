@@ -7,7 +7,7 @@ from sklearn.decomposition import PCA
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
-from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, StandardScaler
+from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, OrdinalEncoder, StandardScaler
 from sklearn.ensemble import AdaBoostClassifier, GradientBoostingClassifier, RandomForestClassifier
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.dummy import DummyClassifier
@@ -111,6 +111,25 @@ def _lightgbm(params, seed):
     ])
 
 
+def _catboost_categories(X):
+    # CatBoost needs a string label for missing categories and hashes unseen labels itself.
+    return X.assign(**{
+        column: X[column].astype("string").fillna("__missing__").astype("category")
+        for column in _categorical(X)
+    })
+
+
+def _catboost(params, seed):
+    from flightdelay.models._catboost import DataFrameCatBoostClassifier
+
+    return Pipeline([
+        ("preprocess", FunctionTransformer(_catboost_categories)),
+        ("model", DataFrameCatBoostClassifier(
+            random_seed=seed, verbose=False, allow_writing_files=False, **params
+        )),
+    ])
+
+
 def _linear_preprocessor():
     numeric = Pipeline([("impute", SimpleImputer(strategy="median", add_indicator=True)),
                         ("scale", StandardScaler())])
@@ -145,6 +164,7 @@ MODEL_BUILDERS = {
     "sklearn_gb": _gradient_boosting,
     "xgboost": _xgboost,
     "lightgbm": _lightgbm,
+    "catboost": _catboost,
 }
 MODEL_NAMES = list(MODEL_BUILDERS)
 
