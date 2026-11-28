@@ -1,0 +1,44 @@
+"""Optuna search spaces used only with development-fold validation scores."""
+
+def _fixed(trial):
+    return {}
+
+
+SEARCH_SPACES = {"majority": _fixed, "hist_rate": _fixed}
+
+def _decision_tree(trial):
+    return {
+        "max_depth": trial.suggest_int("max_depth", 3, 20),
+        "min_samples_leaf": trial.suggest_int("min_samples_leaf", 50, 5000, log=True),
+        "ccp_alpha": trial.suggest_float("ccp_alpha", 0, 0.001),
+        "class_weight": trial.suggest_categorical("class_weight", [None, "balanced"]),
+    }
+
+
+SEARCH_SPACES["decision_tree"] = _decision_tree
+
+def _random_forest(trial):
+    return {
+        "n_estimators": trial.suggest_int("n_estimators", 100, 400, step=50),
+        "max_depth": trial.suggest_int("max_depth", 5, 24),
+        "min_samples_leaf": trial.suggest_int("min_samples_leaf", 10, 2000, log=True),
+        "max_features": trial.suggest_categorical("max_features", ["sqrt", 0.5]),
+        "class_weight": trial.suggest_categorical("class_weight", [None, "balanced"]),
+    }
+
+
+SEARCH_SPACES["random_forest"] = _random_forest
+
+def _logreg(trial):
+    return {"C": trial.suggest_float("C", 0.001, 100, log=True),
+            "class_weight": trial.suggest_categorical("class_weight", [None, "balanced"])}
+
+
+SEARCH_SPACES["logreg"] = _logreg
+
+def _pca_logreg(trial):
+    return {**_logreg(trial), "n_components": trial.suggest_categorical(
+        "n_components", [0.70, 0.80, 0.90, 0.95, 0.99])}
+
+
+SEARCH_SPACES["pca_logreg"] = _pca_logreg
