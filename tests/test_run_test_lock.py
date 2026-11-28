@@ -144,7 +144,7 @@ def test_forced_run_cannot_replace_an_active_run(setup):
     _run(setup)  # released afterwards
 
 
-@pytest.mark.parametrize("damage", ["garbage", "missing_column", "naive_time"])
+@pytest.mark.parametrize("damage", ["garbage", "missing_column", "naive_time", "etc_utc_alias"])
 def test_bad_feature_file_fails_before_lock(setup, damage):
     cfg, *_, frame = setup
     path = cfg.paths["processed"] / f"features_T{cfg.checkpoint_hours[-1]}h.parquet"
@@ -152,8 +152,10 @@ def test_bad_feature_file_fails_before_lock(setup, damage):
         path.write_bytes(b"not a parquet file")
     elif damage == "missing_column":
         frame.drop(columns=["dep_delay_min"]).to_parquet(path)
-    else:
+    elif damage == "naive_time":
         frame.assign(sched_dep_utc=frame.sched_dep_utc.dt.tz_localize(None)).to_parquet(path)
+    else:  # split.make_splits only accepts tz "UTC", so the alias must fail before LOCK
+        frame.assign(sched_dep_utc=frame.sched_dep_utc.dt.tz_convert("Etc/UTC")).to_parquet(path)
     with pytest.raises(ValueError):
         _run(setup)
     assert not (cfg.paths["reports"] / "test" / "LOCK").exists()

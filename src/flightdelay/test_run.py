@@ -118,7 +118,8 @@ def check_features_file(path: Path) -> None:
     if missing:
         raise ValueError(f"{path} lacks required columns {missing}")
     t = schema.field("sched_dep_utc").type
-    if not (pa.types.is_timestamp(t) and t.tz in ("UTC", "+00:00", "Etc/UTC")):
+    # Same rule as split._utc_times: aliases like Etc/UTC would pass here but fail after LOCK.
+    if not (pa.types.is_timestamp(t) and t.tz == "UTC"):
         raise ValueError(f"{path}: sched_dep_utc must be a UTC timestamp, got {t}")
     if not any(n[:3] in {f"g{k}_" for k in range(1, 6)} for n in schema.names):
         raise ValueError(f"{path} has no G1-G5 predictors")
