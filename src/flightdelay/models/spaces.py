@@ -38,7 +38,7 @@ SEARCH_SPACES["logreg"] = _logreg
 
 def _pca_logreg(trial):
     return {**_logreg(trial), "n_components": trial.suggest_categorical(
-        "n_components", [5, 10, 20, 40, 80, 0.95])}
+        "n_components", [0.70, 0.80, 0.90, 0.95, 0.99])}
 
 
 SEARCH_SPACES["pca_logreg"] = _pca_logreg

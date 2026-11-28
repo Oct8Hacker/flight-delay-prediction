@@ -56,3 +56,21 @@ def test_pca_keeps_wide_one_hot_inputs_sparse(features):
     model = build_model("pca_logreg", {"n_components": 0.95}, 0)
     model.fit(X, np.arange(len(X)) % 2)
     assert issparse(model["preprocess"].transform(X))
+
+def test_all_pca_search_candidates_fit_narrow_training_fold(features):
+    from optuna.trial import FixedTrial
+    from flightdelay.models.spaces import SEARCH_SPACES
+
+    class EnumerateComponents(FixedTrial):
+        def suggest_categorical(self, name, choices):
+            if name == "n_components":
+                self.candidates = choices
+                return choices[0]
+            return super().suggest_categorical(name, choices)
+
+    probe = EnumerateComponents({"C": 1.0, "class_weight": None})
+    params = SEARCH_SPACES["pca_logreg"](probe)
+    for target in probe.candidates:
+        model = build_model("pca_logreg", {**params, "n_components": target}, 0)
+        model.fit(features, np.arange(len(features)) % 2)
+        assert np.isfinite(model.predict_proba(features)).all()
