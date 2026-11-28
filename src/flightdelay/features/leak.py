@@ -196,9 +196,13 @@ def _vary_rows(events: pd.DataFrame, cutoff: pd.Series, rng: np.random.Generator
     src = rng.choice(pool, size=n_add, replace=True)
     added = events.iloc[src].copy()
     added_cutoff = cutoff.iloc[src].copy()
-    # move every timestamp of the copy by the same jitter, then keep it scheduled after the cutoff
+    # move every timestamp of the copy by the same jitter, then keep it not yet departed: both
+    # its scheduled and (if any) its actual departure stay after the cutoff. A copy of an early
+    # pushback shifted only by its schedule could depart before T, i.e. become a row that is
+    # known at T, and an honest builder would then rightly change.
     shift = pd.Series(pd.to_timedelta(rng.integers(-30, 31, n_add), unit="min"), index=added.index)
-    need = added_cutoff - added["sched_dep_utc"] + pd.Timedelta(minutes=1)
+    latest_need = added_cutoff - added[["sched_dep_utc", ROW_TIME]].min(axis=1)
+    need = latest_need + pd.Timedelta(minutes=1)
     shift = shift.where(shift >= need, need)
     for c in [c for c in added.columns if isinstance(added[c].dtype, pd.DatetimeTZDtype)]:
         added[c] = added[c] + shift

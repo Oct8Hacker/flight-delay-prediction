@@ -13,6 +13,7 @@ from flightdelay.features.leak import (
     UNDATED_OUTCOMES,
     WEATHER_OUTCOMES,
     LeakError,
+    _vary_rows,
     asof_col,
     assert_asof_before_T,
     assert_no_future_dependence,
@@ -403,6 +404,80 @@ def test_synthetic_rows_stay_scheduled_after_the_cutoff(flights, seed):
     added = bad.loc[~bad.index.isin(tight.index)]
     assert len(added)
     assert (added["sched_dep_utc"] > cutoff).all() and (added["actual_dep_utc"] > cutoff).all()
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_synthetic_rows_of_early_departures_stay_departed_after_the_cutoff(flights, seed):
+    # every unknown row is scheduled 20 minutes after the cutoff but pushed back 18 minutes
+    # early, so keeping only its schedule after the cutoff would put its departure before T
+    cutoff = pd.Timestamp("2024-03-08 12:00", tz="UTC")
+    early = flights.iloc[:60].copy()
+    early["sched_dep_utc"] = cutoff + 20 * MIN
+    early["actual_dep_utc"] = cutoff + 2 * MIN
+    early["actual_arr_utc"] = cutoff + 95 * MIN
+    bad = corrupt_after(early, cutoff, FLIGHT_OUTCOMES, seed=seed)
+    added = bad.loc[~bad.index.isin(early.index)]
+    assert len(added)
+    assert (added["sched_dep_utc"] > cutoff).all() and (added["actual_dep_utc"] > cutoff).all()
+    # before the outcomes are scrambled, every timestamp of a copy moves by one jitter, so the
+    # arrival moves with the departure
+    varied, _ = _vary_rows(early, pd.Series(cutoff, index=early.index), np.random.default_rng(seed))
+    copies = varied.loc[~varied.index.isin(early.index)]
+    assert len(copies) and (copies["actual_dep_utc"] > cutoff).all()
+    assert (copies["actual_arr_utc"] - copies["actual_dep_utc"] == 93 * MIN).all()
+    assert (copies["sched_dep_utc"] - copies["actual_dep_utc"] == 18 * MIN).all()
+
+
+def completed_days_builder(targets, flights, T, extra_days=0):
+    """G2-style: network late rate over departures in the completed UTC days before T, stamped
+    with the latest departure it counts. ``extra_days=1`` (leaky) also counts T's own day."""
+    done = flights.dropna(subset=["actual_dep_utc"]).sort_values("actual_dep_utc")
+    dep = done["actual_dep_utc"].dt.tz_convert("UTC").dt.tz_localize(None).to_numpy("datetime64[ns]")
+    cum_late = np.concatenate([[0], np.cumsum(done["late"].to_numpy(dtype="int64"))])
+    until = (T.reindex(targets.index).dt.floor("D") + pd.Timedelta(days=extra_days))
+    n = np.searchsorted(dep, until.dt.tz_localize(None).to_numpy("datetime64[ns]"), side="left")
+    out = pd.DataFrame({"gx_rate_done": np.where(n > 0, cum_late[n] / np.maximum(n, 1), np.nan)},
+                       index=targets.index)
+    stamp = pd.Series(pd.NaT, index=targets.index, dtype="datetime64[ns, UTC]")
+    stamp[n > 0] = done["actual_dep_utc"].to_numpy()[n[n > 0] - 1]
+    out[asof_col("gx_rate_done")] = stamp
+    return out
+
+
+def _early_just_after_midnight(flights):
+    """Every flight pushes back 20 minutes early, and a third of them are scheduled 00:30-00:50
+    UTC, so at T = 00:10 UTC many not-yet-departed rows depart less than 30 minutes after T."""
+    f = flights.copy()
+    moved = f.index % 3 == 0
+    slot = f["sched_dep_utc"].dt.floor("D") + pd.to_timedelta(30 + f.index % 21, unit="min")
+    block = f["sched_arr_utc"] - f["sched_dep_utc"]
+    f.loc[moved, "sched_dep_utc"] = slot[moved]
+    f.loc[moved, "sched_arr_utc"] = slot[moved] + block[moved]
+    f["dep_delay_min"] = -20.0
+    f["actual_dep_utc"] = f["sched_dep_utc"] - 20 * MIN
+    f["actual_arr_utc"] = f["actual_dep_utc"] + block
+    f["late"] = np.int8(0)
+    f.loc[f.index % 4 == 1, "late"] = np.int8(1)  # any outcome mix will do, it is never read past T
+    return f.sort_values("sched_dep_utc")
+
+
+def test_completed_days_rate_passes_with_T_just_after_midnight(flights):
+    # Regression: synthetic copies of early departures used to be jittered to before T, here
+    # into the previous UTC day, so an honest "completed days before T" rate changed.
+    events = _early_just_after_midnight(flights)
+    T = events["sched_dep_utc"].dt.floor("D") + 10 * MIN
+    assert_asof_before_T(completed_days_builder(events, events, T), T)
+    assert_no_future_dependence(completed_days_builder, events, events, T, FLIGHT_OUTCOMES,
+                                sample=40, seed=0, tz=_AIRPORTS)
+
+
+def test_completed_days_rate_that_counts_the_day_of_T_fails(flights):
+    events = _early_just_after_midnight(flights)
+    T = events["sched_dep_utc"].dt.floor("D") + 10 * MIN
+    leaky = lambda t, f, T: completed_days_builder(t, f, T, extra_days=1)  # noqa: E731
+    with pytest.raises(LeakError, match="gx_rate_done"):
+        assert_no_future_dependence(leaky, events, events, T, FLIGHT_OUTCOMES, sample=40, seed=0,
+                                    tz=_AIRPORTS)
 
 
 def test_corrupt_after_never_varies_rows_known_in_advance(flights):
