@@ -40,6 +40,15 @@ def bts_url(year: int, month: int) -> str:
     return f"{_BASE_URL}/{_FILE_PREFIX}_{year}_{month}.zip"
 
 
+def _requested_months(cfg: Config) -> pd.PeriodIndex:
+    return pd.period_range(cfg.window_start.date(), cfg.window_end.date(), freq="M")
+
+
+def bts_month_urls(cfg: Config) -> list[str]:
+    """List the configured BTS archives in chronological order."""
+    return [bts_url(month.year, month.month) for month in _requested_months(cfg)]
+
+
 def _flight_csv(archive: ZipFile) -> str:
     members = [
         name for name in archive.namelist() if name.lower().endswith(".csv")
@@ -82,11 +91,8 @@ def download_bts(cfg: Config) -> list[Path]:
     """Download the configured months in order and record each ZIP's provenance."""
     raw = cfg.paths["raw"]
     manifest = raw.parent / "MANIFEST.md"
-    months = pd.period_range(
-        cfg.window_start.date(), cfg.window_end.date(), freq="M"
-    )
     paths = []
-    for month in months:
+    for month in _requested_months(cfg):
         url = bts_url(month.year, month.month)
         path = raw / url.rsplit("/", 1)[-1]
         validate = partial(_validate_archive, year=month.year, month=month.month)
