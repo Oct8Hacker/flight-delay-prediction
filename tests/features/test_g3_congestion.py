@@ -143,6 +143,39 @@ def test_g3_overdue_respects_scheduled_window_and_airport(schedule):
     assert shorter["g3_overdue_now"].tolist() == [0, 0, 1]
 
 
+@pytest.mark.parametrize("hours", [12, 6, 3, 1, 0.5])
+def test_g3_uses_only_information_available_at_checkpoint(hours):
+    from flightdelay.features.congestion import build_g3_congestion
+    from flightdelay.features.leak import assert_asof_before_T, assert_no_future_dependence
+    from tests.fixtures.synthetic import make_synthetic_flights
+
+    flights = make_synthetic_flights(n_days=4, n_airports=4, n_tails=8)
+    targets = flights.sample(8, random_state=17)
+    checkpoints = targets["sched_dep_utc"] - pd.Timedelta(hours=hours)
+    schedule = flights[["flight_id", "origin", "dest", *TIME_COLUMNS]].assign(cancelled=False)
+
+    # This scheduled flight was due 15 minutes before the first target's checkpoint.
+    target_index = targets.index[0]
+    overdue_departure = checkpoints.at[target_index] - pd.Timedelta(minutes=15)
+    unobserved = schedule.loc[[target_index]].assign(
+        flight_id=schedule["flight_id"].max() + 1,
+        sched_dep_utc=overdue_departure,
+        sched_arr_utc=overdue_departure + pd.Timedelta(hours=2),
+        cancelled=True,
+    )
+    unobserved.loc[:, ["actual_dep_utc", "actual_arr_utc"]] = pd.NaT
+    raw_schedule = pd.concat([schedule, unobserved], ignore_index=True)
+
+    result = build_g3_congestion(targets, raw_schedule, checkpoints)
+    baseline = build_g3_congestion(targets, schedule, checkpoints)
+    assert result.at[target_index, "g3_overdue_now"] == baseline.at[target_index, "g3_overdue_now"] + 1
+    assert_asof_before_T(result, checkpoints)
+    assert_no_future_dependence(
+        build_g3_congestion, targets, raw_schedule, checkpoints,
+        sample=None, rows_known_in_advance=True,
+    )
+
+
 def test_g3_matches_naive_filtering():
     from flightdelay.features.congestion import build_g3_congestion
     from tests.fixtures.synthetic import make_synthetic_flights
