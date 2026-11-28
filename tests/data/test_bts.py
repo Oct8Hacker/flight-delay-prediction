@@ -26,10 +26,10 @@ def bts_zip(tmp_path):
             "flights.csv",
             "Origin,FlightDate,Reporting_Airline,Tail_Number,"
             "Flight_Number_Reporting_Airline,Dest,CRSDepTime,DepTime,DepDelay,"
-            "CRSArrTime,ArrDelay,CRSElapsedTime,Cancelled,Diverted,Distance,Unused,Year,Month\n"
+            "CRSArrTime,ArrDelay,CRSElapsedTime,Cancelled,Diverted,Distance,Unused,Year,Month,DivReachedDest,DivArrDelay\n"
             "JFK,2024-01-01,AA,N123AA,42,LAX,0030,0045,15.00,0350,12.00,"
-            "380.00,0.00,0.00,2475.00,ignore,2024,1\n"
-            "LAX,2024-01-01,AA,,43,JFK,2400,,,0800,,300.00,1.00,0.00,2475.00,ignore,2024,1\n",
+            "380.00,0.00,0.00,2475.00,ignore,2024,1,,\n"
+            "LAX,2024-01-01,AA,,43,JFK,2400,,,0800,,300.00,1.00,0.00,2475.00,ignore,2024,1,,\n",
         )
     return path
 
@@ -51,6 +51,19 @@ def test_read_bts_month(bts_zip):
     assert flights.loc[0, "DepDelay"] == 15
     assert pd.isna(flights.loc[1, "DepDelay"])
     assert flights["Cancelled"].tolist() == [0, 1]
+
+
+def test_schedule_reader_rejects_cache_without_diversion_details(tmp_path, bts_zip):
+    from flightdelay.data.bts import read_bts_month
+
+    prior = tmp_path / "old.zip"
+    with ZipFile(bts_zip) as archive:
+        missing = archive.read("flights.csv").replace(b"DivArrDelay", b"WrongDivArrDelay", 1)
+    with ZipFile(prior, "w") as archive:
+        archive.writestr("flights.csv", missing)
+
+    with pytest.raises(ValueError, match="DivArrDelay"):
+        read_bts_month(prior, include_diversion_details=True)
 
 
 @pytest.fixture
@@ -239,11 +252,12 @@ def test_download_rejects_wrong_bts_month(single_month, bts_zip, monkeypatch):
     assert not list(single_month.paths["raw"].iterdir())
 
 
-def test_download_rejects_missing_bts_required_column(single_month, bts_zip, monkeypatch):
+@pytest.mark.parametrize("column", ["Origin", "DivReachedDest", "DivArrDelay"])
+def test_download_rejects_missing_bts_required_column(single_month, bts_zip, monkeypatch, column):
     from flightdelay.data.bts import download_bts
 
     with ZipFile(bts_zip) as archive:
-        table = archive.read("flights.csv").replace(b"Origin,FlightDate", b"WrongOrigin,FlightDate")
+        table = archive.read("flights.csv").replace(column.encode(), f"Wrong{column}".encode(), 1)
     payload = BytesIO()
     with ZipFile(payload, "w") as archive:
         archive.writestr("flights.csv", table)
@@ -255,7 +269,7 @@ def test_download_rejects_missing_bts_required_column(single_month, bts_zip, mon
         return response
 
     monkeypatch.setattr(requests.Session, "get", get)
-    with pytest.raises(ValueError, match="Origin"):
+    with pytest.raises(ValueError, match=column):
         download_bts(single_month)
 
     assert not list(single_month.paths["raw"].iterdir())

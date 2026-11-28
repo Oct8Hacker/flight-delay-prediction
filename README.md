@@ -23,7 +23,7 @@ pytest -q
 
 ## Team workflow
 
-Each task in the plan has a builder and a reviewer. Work on a branch `task-NN-short-name`, open a PR to `main`,
+Each task in the plan has a builder and a reviewer. Work on a branch named after the feature it adds, `feature/<what-it-adds>` (e.g. `feature/time-split`, `feature/g1-schedule-features`, `feature/bts-download`, `feature/boosting-models`) — never `task-NN`, open a PR to `main`,
 and merge only after the assigned reviewer approves and CI (`pytest`) is green. Until the real data is downloaded,
 develop against the shared synthetic data in `tests/fixtures/synthetic.py`.
 

@@ -125,6 +125,12 @@ def clean_bts_with_schedule(
         },
         index=rows.index,
     )
+    flight_key = ["carrier", "flight_num", "fl_date", "origin"]
+    duplicates = schedule.duplicated(flight_key)
+    if duplicates.any():
+        duplicate_key = schedule.loc[duplicates, flight_key].iloc[0].to_dict()
+        raise ValueError(f"Duplicate BTS flight key in the schedule: {duplicate_key}")
+
     flights = schedule.loc[raw.index[keep_flights]].assign(
         distance=rows["Distance"].astype("float32"),
         crs_elapsed_min=elapsed,
@@ -138,11 +144,6 @@ def clean_bts_with_schedule(
         "distance", "crs_elapsed_min", "sched_dep_utc", "sched_arr_utc",
         "actual_dep_utc", "actual_arr_utc", "dep_delay_min", "arr_delay_min", "diverted", "late",
     ]]
-    flight_key = ["carrier", "flight_num", "fl_date", "origin"]
-    duplicates = flights.duplicated(flight_key)
-    if duplicates.any():
-        duplicate_key = flights.loc[duplicates, flight_key].iloc[0].to_dict()
-        raise ValueError(f"Duplicate BTS flight key: {duplicate_key}")
     report["duplicate_rows"] = int(raw.duplicated().sum())
     report["missing_or_invalid_tail"] = int(flights["tail"].isna().sum())
     report["missing_elapsed_time"] = int(flights["crs_elapsed_min"].isna().sum())

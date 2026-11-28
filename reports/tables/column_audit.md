@@ -133,7 +133,12 @@ _To be filled by the G1 owner: add `G1_AUDIT_ROWS` to `src/flightdelay/features/
 
 ## G2 History
 
-_To be filled by the G2 owner: add `G2_AUDIT_ROWS` to `src/flightdelay/features/history.py`._
+| column | type | justification | source |
+|---|---|---|---|
+| `g2_rate_carrier` | observed-by-T | Only actual departures in the 90 completed UTC days before the checkpoint supply the group and network prior; test rows use the frozen development snapshot. | BTS cleaned departures: carrier |
+| `g2_rate_origin` | observed-by-T | Only actual departures in the 90 completed UTC days before the checkpoint supply the group and network prior; test rows use the frozen development snapshot. | BTS cleaned departures: origin |
+| `g2_rate_route` | observed-by-T | Only actual departures in the 90 completed UTC days before the checkpoint supply the group and network prior; test rows use the frozen development snapshot. | BTS cleaned departures: origin, dest |
+| `g2_rate_carrier_origin_hour` | observed-by-T | Only actual departures in the 90 completed UTC days before the checkpoint supply the group and network prior; test rows use the frozen development snapshot. | BTS cleaned departures: carrier, origin, scheduled UTC departure hour |
 
 ## G3 Congestion
 

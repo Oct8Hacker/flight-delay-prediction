@@ -47,9 +47,19 @@
 
 ## 4. Cleaning and time handling (the part that makes it leak-safe)
 - **Everything goes to UTC.** BTS times are local `hhmm` strings. Convert using the airport tz. Handle `2400`,
-  and the day rollover when the actual time is earlier than scheduled (it's after midnight).
-- Cancelled flights: excluded (brief). Diverted flights: **kept**, because they did leave the gate, so their label is valid.
+  and use signed BTS delays to reconstruct actual times across midnight.
+- `flights.parquet` excludes cancelled flights (brief). It keeps diverted flights because they left the gate and have a valid label.
   Not cancelled but missing actual dep time: dropped, with the count logged.
+- `schedule.parquet` retains scheduled legs, including cancelled flights, for G3 and G5. It shares
+  source-row `flight_id` values with `flights.parquet` and rejects duplicate carrier, flight number,
+  local flight date, and origin keys.
+- Reconstruct actual UTC events only when BTS supplies the information needed to timestamp them.
+  A cancelled leg with a recorded signed departure delay retains its actual UTC departure in
+  the schedule. Use an actual event at checkpoint **T** only if its timestamp is at or before **T**.
+  Final cancellation and diversion flags have no observation timestamp and are outcome-like.
+- The schedule records a diverted arrival at its scheduled destination only when
+  `DivReachedDest` confirms arrival and `DivArrDelay` supplies an offset. Both fields are required
+  in the BTS CSV. `flights.parquet` leaves actual arrival missing for every diverted flight.
 - Duplicate or odd rows are logged in a cleaning report table (used in the report's EDA section).
 
 ## 5. The checkpoint rule, made mechanical

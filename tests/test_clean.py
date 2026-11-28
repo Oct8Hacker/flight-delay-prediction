@@ -177,8 +177,8 @@ def test_allegiant_tail_is_normalized_and_only_empty_tails_are_missing(airports,
 def test_invalid_and_duplicate_rows_are_counted(airports, cfg):
     from flightdelay.clean import clean_bts
 
-    cancelled = {"Cancelled": 1, "Flight_Number_Reporting_Airline": "1"}
-    missing_delay = {"DepDelay": None, "Flight_Number_Reporting_Airline": "2"}
+    cancelled = {"Cancelled": 1, "Origin": "ZZZ", "Flight_Number_Reporting_Airline": "1"}
+    missing_delay = {"DepDelay": None, "CRSDepTime": "1260", "Flight_Number_Reporting_Airline": "2"}
     raw = _raw(
         cancelled, cancelled, missing_delay, missing_delay,
         {"Origin": "ZZZ"}, {"CRSDepTime": "1260"},
@@ -206,6 +206,18 @@ def test_rejects_duplicate_flight_keys(airports, cfg):
 
     with pytest.raises(ValueError, match="Duplicate BTS flight key"):
         clean_bts(raw, airports, cfg)
+
+
+def test_schedule_rejects_duplicate_key_even_if_one_leg_is_cancelled(airports, cfg):
+    from flightdelay.clean import clean_bts_with_schedule
+
+    raw = _raw(
+        {"Flight_Number_Reporting_Airline": "42"},
+        {"Flight_Number_Reporting_Airline": "42", "Cancelled": 1, "DepDelay": None},
+    )
+
+    with pytest.raises(ValueError, match="Duplicate BTS flight key"):
+        clean_bts_with_schedule(raw, airports, cfg)
 
 
 def test_top_airports_uses_development_dates_and_stable_ties(cfg):

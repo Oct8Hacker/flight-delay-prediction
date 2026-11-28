@@ -87,6 +87,10 @@ Airports reference,iata,OurAirports + timezonefinder,static,"Airport code, refer
 Airports reference,lat,OurAirports + timezonefinder,static,"Airport location, reference data."
 Airports reference,lon,OurAirports + timezonefinder,static,"Airport location, reference data."
 Airports reference,tz,OurAirports + timezonefinder,static,IANA time zone used to convert local schedule times to UTC.
+G2 History,g2_rate_carrier,BTS cleaned departures: carrier,observed-by-T,Only actual departures in the 90 completed UTC days before the checkpoint supply the group and network prior; test rows use the frozen development snapshot.
+G2 History,g2_rate_origin,BTS cleaned departures: origin,observed-by-T,Only actual departures in the 90 completed UTC days before the checkpoint supply the group and network prior; test rows use the frozen development snapshot.
+G2 History,g2_rate_route,"BTS cleaned departures: origin, dest",observed-by-T,Only actual departures in the 90 completed UTC days before the checkpoint supply the group and network prior; test rows use the frozen development snapshot.
+G2 History,g2_rate_carrier_origin_hour,"BTS cleaned departures: carrier, origin, scheduled UTC departure hour",observed-by-T,Only actual departures in the 90 completed UTC days before the checkpoint supply the group and network prior; test rows use the frozen development snapshot.
 G5 Rotation,g5_has_prev_leg,BTS schedule: same tail's legs,known-in-advance,"Previous leg = same tail's latest scheduled departure before this one, within 18 h."
 G5 Rotation,g5_sched_turn_min,BTS schedule: same tail's legs,known-in-advance,Scheduled turnaround: both times are from the schedule.
 G5 Rotation,g5_prev_same_station,BTS schedule: same tail's legs,known-in-advance,Whether the previous leg lands at this flight's origin. 0 means a leg is missing between them.
