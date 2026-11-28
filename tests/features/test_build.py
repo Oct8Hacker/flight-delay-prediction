@@ -1,7 +1,7 @@
 """Dataset build: wires G1-G5 together, enforces the contract, the leak checks and the audit.
 
-G1-G4 are stand-ins (``tests/fixtures/stub_builders.py``) until the real builders merge. G5 is
-the real builder.
+G1 (schedule), G2 (history) and G5 (rotation) are the real builders. G3 and G4 are stand-ins
+(``tests/fixtures/stub_builders.py``) until congestion (PR #19) and weather (PR #18) merge.
 """
 from dataclasses import replace
 
@@ -11,7 +11,8 @@ import pytest
 
 from flightdelay.audit import outcome_like, unaudited
 from flightdelay.config import load_config
-from flightdelay.features import build
+from flightdelay.features import build, history
+from flightdelay.features import schedule as g1_schedule
 from flightdelay.features.build import (
     CAT_COLS,
     META_COLS,
@@ -30,14 +31,18 @@ from flightdelay.features.leak import (
     asof_col,
     assert_no_future_dependence,
 )
+from flightdelay.split import make_splits
 from tests.fixtures.stub_builders import (
     G3_AUDIT_ROWS,
-    build_g2_history,
     build_g3_congestion,
     build_g4_weather,
     install_stubs,
 )
-from tests.fixtures.synthetic import _AIRPORTS, make_synthetic_flights, make_synthetic_weather
+from tests.fixtures.synthetic import (
+    _AIRPORTS,
+    make_synthetic_flights,
+    make_synthetic_weather,
+)
 
 TARGET_AIRPORTS = ["ATL", "ORD"]
 
@@ -59,6 +64,7 @@ def weather(flights):
 
 @pytest.fixture
 def stubs(monkeypatch):
+    """Stand-ins for G3 and G4 only; G1, G2 and G5 run for real."""
     install_stubs(monkeypatch)
 
 
@@ -100,16 +106,21 @@ def test_default_target_airports_come_from_config_file(stubs, flights, weather, 
     assert set(df["origin"]) == {"ORD"}
 
 
-def test_T_is_checkpoint_hours_before_departure(flights, weather, cfg, monkeypatch):
+def test_T_is_checkpoint_hours_before_departure(stubs, flights, weather, cfg, monkeypatch):
     seen = {}
+    real = history.build_g2_history
 
     def spy(targets, flights_, T, *, cfg):
         seen["cfg"] = cfg
         seen["delta"] = (targets["sched_dep_utc"] - T).unique().tolist()
-        return build_g2_history(targets, flights_, T, cfg=cfg)
+        return real(targets, flights_, T, cfg=cfg)
 
-    install_stubs(monkeypatch, G2=(spy, [("g2_rate_network", "s", "observed-by-T", "spy")]))
-    custom = replace(cfg, dev_end=pd.Timestamp("2024-04-27 23:59:59Z"))
+    monkeypatch.setattr(history, "build_g2_history", spy)
+    # a different split, still valid for make_splits (development ends with the March fold),
+    # to see that it is the configuration G2 receives
+    custom = replace(cfg, val_months=cfg.val_months[:-1],
+                     dev_end=pd.Timestamp(cfg.val_months[-1], tz="UTC") - pd.Timedelta(seconds=1))
+    make_splits(flights, custom)
     _build(flights, weather, custom, h=0.5)
     assert seen["cfg"] is custom
     assert seen["delta"] == [pd.Timedelta(minutes=30)]
@@ -150,26 +161,26 @@ def test_no_outcome_like_in_features(stubs, flights, weather, cfg):
 # ---------------------------------------------------------------- refusing bad builders
 
 
-def test_g1_receives_the_time_zones(flights, weather, cfg, monkeypatch):
-    from tests.fixtures.stub_builders import G1_AUDIT_ROWS, build_g1_schedule
-
+def test_g1_receives_the_time_zones(stubs, flights, weather, cfg, monkeypatch):
     seen = {}
+    real = g1_schedule.build_g1_schedule
 
     def spy(targets, *, tz):  # PR #14: build_g1_schedule(targets, *, tz)
         seen["tz"] = tz
-        return build_g1_schedule(targets, tz=tz)
+        return real(targets, tz=tz)
 
-    install_stubs(monkeypatch, G1=(spy, G1_AUDIT_ROWS))
+    monkeypatch.setattr(g1_schedule, "build_g1_schedule", spy)
     df = _build(flights, weather, cfg)
     assert seen["tz"] == _AIRPORTS
-    # the stand-in's local hour uses those zones (Chicago is UTC-6 in early March)
+    # G1's local hour uses those zones (Chicago is UTC-6 in early March)
     ord_row = df.loc[df["origin"].eq("ORD")].iloc[0]
     assert ord_row["g1_hour_local"] == ord_row["sched_dep_utc"].tz_convert("America/Chicago").hour
 
 
-def test_missing_builder_names_group_and_module(flights, weather, cfg, monkeypatch):
-    install_stubs(monkeypatch, groups=("G2", "G3", "G4"))  # no G1
-    monkeypatch.delitem(__import__("sys").modules, "flightdelay.features.schedule", raising=False)
+def test_missing_builder_names_group_and_module(stubs, flights, weather, cfg, monkeypatch):
+    # G1 is merged, so make its module unimportable (a None entry makes import raise
+    # ModuleNotFoundError for that name, as for a module that was never written)
+    monkeypatch.setitem(__import__("sys").modules, "flightdelay.features.schedule", None)
     with pytest.raises(MissingBuilderError, match=r"G1.*flightdelay\.features\.schedule"):
         _build(flights, weather, cfg)
 
@@ -195,12 +206,14 @@ def test_wrong_prefix_is_refused(flights, weather, cfg, monkeypatch):
         _build(flights, weather, cfg)
 
 
-def test_missing_asof_stamps_are_refused(flights, weather, cfg, monkeypatch):
-    """What happens today to a builder without stamps (e.g. G2 in its current PR)."""
-    def unstamped(targets, flights_, T, *, cfg):
-        return build_g2_history(targets, flights_, T, cfg=cfg).drop(columns=asof_col("g2_rate_network"))
+def test_missing_asof_stamps_are_refused(stubs, flights, weather, cfg, monkeypatch):
+    """A builder that drops one of its stamps is refused, not trusted."""
+    real = history.build_g2_history
 
-    install_stubs(monkeypatch, G2=(unstamped, [("g2_rate_network", "s", "observed-by-T", "x")]))
+    def unstamped(targets, flights_, T, *, cfg):
+        return real(targets, flights_, T, cfg=cfg).drop(columns=asof_col("g2_rate_route"))
+
+    monkeypatch.setattr(history, "build_g2_history", unstamped)
     with pytest.raises(LeakError, match=r"(?s)G2.*missing as-of column"):
         _build(flights, weather, cfg)
 
