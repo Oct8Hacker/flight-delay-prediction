@@ -161,14 +161,24 @@ Allegiant tails. Allegiant Air (carrier G4) reports tail numbers without the lea
 
 ### 4.5 Dependency on the raw schedule
 
-Keeping cancelled legs in the chain requires the raw schedule, which keeps cancelled and diverted flights, rather than the cleaned flights table, from which cancellations are removed. The cleaning stage writes both from the same BTS rows (schedule.parquet and flights.parquet share flight_id). The raw schedule is now used: the dataset build passes it to G5, which builds the chain from it, and to the congestion group (G3). The features stage fails if the schedule is missing, so the final feature tables are always built with it. [TBD: share of targets whose previous leg was cancelled.]
+Keeping cancelled legs in the chain requires the raw schedule, which keeps cancelled and diverted flights, rather than the cleaned flights table, from which cancellations are removed. The cleaning stage writes both from the same BTS rows (schedule.parquet and flights.parquet share flight_id). The raw schedule is now used: the dataset build passes it to G5, which builds the chain from it, and to the congestion group (G3). The features stage fails if the schedule is missing, so the final feature tables are always built with it. Of the 5,849,747 development targets at the top 30 airports (`sched_dep_utc <= dev_end`), 38,471 (0.66%) had a cancelled previous leg. For 1,285 of those targets (3.34%), BTS recorded a pushback for the cancelled previous leg.
 
 One gap remains. A cancelled leg with no tail number cannot be placed in any aircraft's chain. There are 25,678 such legs over the study window, and every schedule row with a missing tail is a cancelled flight. For the next flight of that aircraft, the previous leg is still the one before the cancelled leg, which is the error the raw schedule otherwise removes. This is a limitation of the source data: BTS does not say which aircraft was assigned.
 
 ### 4.6 Limitations
 
 - Tail swaps. As discussed in Section 2.4, BTS records the aircraft that actually flew, so same-day swaps may carry future information into the rotation links, and the leak checks cannot detect this. The direction of the bias is unknown, and BTS does not allow it to be measured. It remains an unquantified limitation.
-- Coverage at early checkpoints. At long lead times fewer previous legs have been observed by T, so the observed-by-T features are more often missing or zero. [TBD: share of targets with g5_prev_departed_by_T = 1 at each checkpoint.] This is expected, and the contrast between checkpoints is one of the headline results rather than a defect.
-- Missing tails. Flights with a missing tail receive no rotation information, and cancelled legs with a missing tail cannot be chained (Section 4.5). [TBD: share of target flights with a missing tail.]
+- Coverage at early checkpoints. At long lead times fewer previous legs have been observed by T, so the observed-by-T features are more often missing or zero. The table below gives the share of development targets whose previous leg had departed or arrived by T. This is expected, and the contrast between checkpoints is one of the headline results rather than a defect.
+- Missing tails. Flights with a missing tail receive no rotation information, and cancelled legs with a missing tail cannot be chained (Section 4.5). In the development data, 0 of 5,849,747 targets (0.00%) had a missing tail.
 - Scheduled block times. The inbound slack uses scheduled block time for legs that are still in the air, so en-route delays or gains after departure are not reflected until the leg lands.
 - Single prior chain. Only the previous two legs are used. Delay that propagates from earlier in the day enters only through g5_legs_flown_by_T and the lower-bound delay of a leg that has not yet departed.
+
+A previous leg within the G5 gap was found for 5,615,096 of 5,849,747 development targets (95.99%) at every checkpoint. All percentages below use the full development target count.
+
+| Hours before departure | Previous leg departed by T | Previous leg arrived by T |
+|---:|---:|---:|
+| 12 | 503,813 (8.61%) | 207,093 (3.54%) |
+| 6 | 1,407,447 (24.06%) | 951,046 (16.26%) |
+| 3 | 3,762,625 (64.32%) | 1,175,043 (20.09%) |
+| 1 | 5,494,016 (93.92%) | 3,803,032 (65.01%) |
+| 0.5 | 5,528,860 (94.51%) | 5,003,531 (85.53%) |
