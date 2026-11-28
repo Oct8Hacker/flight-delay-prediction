@@ -102,6 +102,15 @@ def _xgboost(params, seed):
     ])
 
 
+def _lightgbm(params, seed):
+    from lightgbm import LGBMClassifier
+
+    return Pipeline([
+        ("preprocess", _NativeCategories()),
+        ("model", LGBMClassifier(random_state=seed, verbosity=-1, **params)),
+    ])
+
+
 def _linear_preprocessor():
     numeric = Pipeline([("impute", SimpleImputer(strategy="median", add_indicator=True)),
                         ("scale", StandardScaler())])
@@ -135,6 +144,7 @@ MODEL_BUILDERS = {
     "adaboost": _adaboost,
     "sklearn_gb": _gradient_boosting,
     "xgboost": _xgboost,
+    "lightgbm": _lightgbm,
 }
 MODEL_NAMES = list(MODEL_BUILDERS)
 

@@ -76,3 +76,16 @@ def _xgboost(trial):
 
 
 SEARCH_SPACES["xgboost"] = _xgboost
+
+
+def _lightgbm(trial):
+    return {
+        "n_estimators": trial.suggest_int("n_estimators", 100, 400, step=50),
+        "learning_rate": trial.suggest_float("learning_rate", 0.02, 0.2, log=True),
+        "num_leaves": trial.suggest_int("num_leaves", 15, 63),
+        "min_child_samples": trial.suggest_int("min_child_samples", 20, 200, log=True),
+        "colsample_bytree": trial.suggest_float("colsample_bytree", 0.7, 1.0),
+    }
+
+
+SEARCH_SPACES["lightgbm"] = _lightgbm
