@@ -35,6 +35,66 @@ develop against the shared synthetic data in `tests/fixtures/synthetic.py`.
 | Om | G2 History | DT / RF / PCA, metrics, CV, tuning | Taneesh |
 | Taneesh | G3 Congestion | boosting models, extra analyses | Om |
 
+## Making your feature builder pass the build
+
+The dataset build (`flightdelay.features.build`) refuses any group that breaks the rules below. The leak checks and the audit land with the leak-check and column-audit PRs (#7, #8).
+
+**The rules**
+- **Signature and prefix.** Use the plan's signature, e.g. `build_g3_congestion(targets, schedule, T, window_h=3)`. Return a DataFrame aligned to `targets.index`. Every column starts with your group's prefix (`g3_…`), because the models select features by `^g[1-5]_`.
+- **One `asof__` column per feature.** Next to `g3_x`, return `asof__g3_x` (tz-aware UTC): the latest event time the value depends on, e.g. the actual departure you read. It must be ≤ T.
+  - Use NaT only where the value is NaN.
+  - If a value relies on something *not* having happened by T ("not departed yet"), stamp it with T.
+- **Schedule-only features** (timetable, calendar, route) are stamped with `known_in_advance(targets.index)`.
+- **Other flights count only if they *actually* happened by T** (`actual_dep_utc <= T`), not if they were *scheduled* by T. Never read `diverted` or `cancelled`: BTS gives them no timestamp.
+- **Count or choose flights from the raw schedule**, never from the cleaned flights table. The cleaned table has the cancelled flights removed, and a flight that hasn't departed by T may still be cancelled, so even a count of *scheduled* departures there leaks cancellations. The build passes the raw schedule (`data/interim/schedule.parquet`, cancelled flights included) to congestion and rotation, and the corruption check drops and adds cleaned rows after T to catch a builder that counts the wrong table.
+- **Audit rows.** Define `GX_AUDIT_ROWS` in your module: `(column, source, audit_type, justification)` tuples, with `audit_type` one of `known-in-advance`, `observed-by-T`, `static` or `outcome-like`. Then run `python -m flightdelay.audit` and commit `reports/tables/column_audit.*`.
+
+**Example.** Illustrative example only, not the real G3 design; Taneesh owns G3. It's kept simple and slow on purpose:
+```python
+import pandas as pd
+from flightdelay.features.leak import asof_col, known_in_advance
+
+def build_g3_congestion(targets, schedule, T, window_h=3):
+    """Simple and slow on purpose: vectorise (e.g. np.searchsorted) for the real data.
+    ``schedule`` is the raw schedule (the build passes ``i.schedule``), cancelled flights included."""
+    out = pd.DataFrame(index=targets.index)
+    w = pd.Timedelta(hours=window_h)
+    deps, sched = [], []
+    for i, origin in targets["origin"].items():
+        here = schedule[schedule["origin"] == origin]
+        # observed-by-T: only departures that ACTUALLY happened by T
+        deps.append(here["actual_dep_utc"].between(T[i] - w, T[i], inclusive="right").sum())
+        # known-in-advance: the timetable for the next hour is published long before T
+        sched.append(here["sched_dep_utc"].between(T[i], T[i] + pd.Timedelta(hours=1)).sum())
+    out["g3_deps_last3h"], out[asof_col("g3_deps_last3h")] = deps, T  # a count "as of T"
+    out["g3_sched_next1h"] = sched
+    out[asof_col("g3_sched_next1h")] = known_in_advance(targets.index)
+    return out
+
+G3_AUDIT_ROWS = [
+    ("g3_deps_last3h", "BTS actual departures", "observed-by-T", "Departures with actual time in (T-3h, T]."),
+    ("g3_sched_next1h", "BTS raw schedule", "known-in-advance",
+     "Scheduled departures in (T, T+1h], cancelled flights included."),
+]
+```
+
+**Run the leak checks locally.** Put them in your tests and run them at every checkpoint in the config (12, 6, 3, 1 and 0.5 h). The corruption check rebuilds once per checked target, so use a small set of targets. When the events table is the raw schedule, pass `rows_known_in_advance=True`: its rows are known in advance, so the check scrambles only their outcomes:
+```python
+import pandas as pd
+from flightdelay.features.leak import FLIGHT_OUTCOMES, assert_asof_before_T, assert_no_future_dependence
+from tests.fixtures.synthetic import _AIRPORTS, make_synthetic_flights
+
+schedule = make_synthetic_flights()  # stands in for the raw schedule in these tests
+targets = schedule.sample(100, random_state=0)
+for h in (12, 6, 3, 1, 0.5):
+    T = targets["sched_dep_utc"] - pd.Timedelta(hours=h)
+    assert_asof_before_T(build_g3_congestion(targets, schedule, T), T)             # stamps <= T
+    assert_no_future_dependence(build_g3_congestion, targets, schedule, T,         # future scrambled,
+                                FLIGHT_OUTCOMES, sample=20, tz=_AIRPORTS,          # features unchanged
+                                rows_known_in_advance=True)
+```
+If you pass the cleaned flights instead (no flag), the check also drops and adds rows after T, and a count like `g3_sched_next1h` fails. For weather, pass the weather table as the events and use `WEATHER_OUTCOMES`. If your builder takes extra arguments, wrap it with `functools.partial`. The example above passes both checks in about 15 s.
+
 ## Reproduce (filled in as tasks land)
 
 ```bash
