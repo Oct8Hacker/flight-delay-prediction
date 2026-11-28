@@ -3,6 +3,10 @@
 Each check is shown passing on an honest builder and failing on a deliberately leaky one,
 so a green run means the check can actually catch the leak it is meant to catch.
 """
+import datetime
+import zoneinfo
+
+import dateutil.tz
 import numpy as np
 import pandas as pd
 import pytest
@@ -13,7 +17,10 @@ from flightdelay.features.leak import (
     UNDATED_OUTCOMES,
     WEATHER_OUTCOMES,
     LeakError,
+    _aligned_T,
+    _is_utc,
     _vary_rows,
+    aligned_T,
     asof_col,
     assert_asof_before_T,
     assert_no_future_dependence,
@@ -21,6 +28,7 @@ from flightdelay.features.leak import (
     edge_case_sample,
     find_asof_violations,
     find_future_dependence,
+    is_utc,
     known_in_advance,
     strip_asof,
 )
@@ -34,6 +42,82 @@ def _frame(values, asof, T=T0):
     idx = pd.Index([10, 11, 12])
     feats = pd.DataFrame({"g9_x": values, asof_col("g9_x"): pd.to_datetime(asof, utc=True)}, index=idx)
     return feats, pd.Series(T, index=idx)
+
+
+# ---------------------------------------------------------------- time helpers
+
+
+_NAIVE = pd.to_datetime(["2024-01-06 12:00", "2024-07-06 12:00"])  # winter and summer
+
+
+_GENUINE_UTC = [
+    pytest.param("UTC", id="pandas 'UTC'"),
+    pytest.param("Etc/UTC", id="'Etc/UTC'"),
+    pytest.param(zoneinfo.ZoneInfo("UTC"), id="ZoneInfo('UTC')"),
+    pytest.param(zoneinfo.ZoneInfo("Etc/UTC"), id="ZoneInfo('Etc/UTC')"),
+    pytest.param(datetime.timezone.utc, id="datetime.timezone.utc"),
+    pytest.param(dateutil.tz.UTC, id="dateutil tz.UTC"),
+]
+
+
+@pytest.mark.parametrize("tz", _GENUINE_UTC)
+def test_is_utc_accepts_every_utc_representation(tz):
+    assert is_utc(pd.Series(_NAIVE.tz_localize(tz)))
+
+
+@pytest.mark.parametrize("tz", ["UTC", "Etc/UTC"])
+def test_is_utc_accepts_any_resolution(tz):
+    assert is_utc(pd.Series(_NAIVE.tz_localize(tz)).astype(f"datetime64[s, {tz}]"))
+
+
+def test_is_utc_accepts_pytz_utc():
+    pytz = pytest.importorskip("pytz")
+    assert is_utc(pd.Series(_NAIVE.tz_localize(pytz.utc)))
+
+
+@pytest.mark.parametrize("tz", ["Europe/London", "Etc/GMT", "GMT", "America/Chicago", "Etc/GMT+5", "Asia/Kolkata"])
+def test_is_utc_rejects_other_zones_even_at_a_zero_offset(tz):
+    # Europe/London and GMT are at UTC+0 in winter but are not UTC
+    assert not is_utc(pd.Series(_NAIVE.tz_localize(tz)))
+
+
+@pytest.mark.parametrize("values", [_NAIVE, ["2024-03-06 12:00Z"], [1.0]], ids=["naive", "strings", "floats"])
+def test_is_utc_rejects_values_without_a_time_zone(values):
+    assert not is_utc(pd.Series(values))
+
+
+@pytest.mark.parametrize("tz", ["Etc/UTC", "UTC"])
+def test_aligned_T_returns_canonical_utc(tz):
+    T = pd.Series(_NAIVE.tz_localize(tz), index=[1, 2])
+    out = aligned_T(T, pd.Index([2, 1]))
+    assert str(out.dt.tz) == "UTC"
+    assert out.tolist() == [T[2], T[1]]
+
+
+def test_aligned_T_reindexes_to_the_feature_rows():
+    T = pd.Series(pd.to_datetime(["2024-03-06 10:00Z", "2024-03-06 11:00Z", "2024-03-06 12:00Z"]),
+                  index=[7, 3, 5])
+    out = aligned_T(T, pd.Index([5, 7]))
+    assert out.index.tolist() == [5, 7]
+    assert out.tolist() == [T[5], T[7]]
+    assert is_utc(out)
+
+
+@pytest.mark.parametrize("T, index, message", [
+    (pd.Series(pd.to_datetime(["2024-03-06 12:00"]), index=[1]), [1], "tz-aware UTC"),
+    (pd.Series(pd.to_datetime(["2024-03-06 12:00"]).tz_localize("America/Chicago"), index=[1]), [1],
+     "tz-aware UTC"),
+    (pd.Series(pd.to_datetime(["2024-03-06 12:00Z"]), index=[1]), [1, 2], "no checkpoint"),
+    (pd.Series(pd.to_datetime(["2024-03-06 12:00Z", None], utc=True), index=[1, 2]), [1, 2], "missing"),
+])
+def test_aligned_T_rejects_bad_checkpoints(T, index, message):
+    with pytest.raises(ValueError, match=message):
+        aligned_T(T, pd.Index(index))
+
+
+def test_private_aliases_still_point_to_the_public_helpers():
+    # #18 (G4 weather) imports the old names; drop this test with the aliases.
+    assert _is_utc is is_utc and _aligned_T is aligned_T
 
 
 # ---------------------------------------------------------------- as-of check
