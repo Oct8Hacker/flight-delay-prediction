@@ -72,3 +72,16 @@ def test_benchmark_preserves_both_checkpoints_on_retry(project):
     assert set(rows.checkpoint) == {1, 6}
     assert np.allclose(rows.dmc_at_10, np.ceil(0.1 * np.array([124,116,124,120]))[rows.fold]
                        / np.array([124,116,124,120])[rows.fold])
+
+def test_pca_tuning_smoke_on_one_predictor(project):
+    from scripts import run_cv, tune
+
+    args = ["--checkpoint", "6", "--model", "pca_logreg"]
+    tune.main(args)
+    params = json.loads((project / "tuned/pca_logreg_T6h.json").read_text())
+    assert 0 < params["n_components"] < 1
+    run_cv.main(args)
+    rows = pd.read_csv(project / "reports/tables/cv_raw.csv")
+    assert len(rows) == 12
+    assert set(rows.model) == {"pca_logreg"}
+    assert np.isfinite(rows.pr_auc).all()
