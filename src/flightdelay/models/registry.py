@@ -7,7 +7,7 @@ from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, StandardScaler
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.ensemble import AdaBoostClassifier, RandomForestClassifier
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.dummy import DummyClassifier
 from sklearn.pipeline import Pipeline
@@ -66,6 +66,10 @@ def _random_forest(params, seed):
 
 
 
+def _adaboost(params, seed):
+    return _tree_pipeline(AdaBoostClassifier(random_state=seed, **params))
+
+
 def _linear_preprocessor():
     numeric = Pipeline([("impute", SimpleImputer(strategy="median", add_indicator=True)),
                         ("scale", StandardScaler())])
@@ -96,6 +100,7 @@ MODEL_BUILDERS = {
     "random_forest": _random_forest,
     "logreg": _logreg,
     "pca_logreg": _pca_logreg,
+    "adaboost": _adaboost,
 }
 MODEL_NAMES = list(MODEL_BUILDERS)
 

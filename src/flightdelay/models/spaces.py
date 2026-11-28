@@ -42,3 +42,13 @@ def _pca_logreg(trial):
 
 
 SEARCH_SPACES["pca_logreg"] = _pca_logreg
+
+
+def _adaboost(trial):
+    return {
+        "n_estimators": trial.suggest_int("n_estimators", 25, 200, step=25),
+        "learning_rate": trial.suggest_float("learning_rate", 0.01, 1.0, log=True),
+    }
+
+
+SEARCH_SPACES["adaboost"] = _adaboost

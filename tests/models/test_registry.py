@@ -36,6 +36,31 @@ def test_random_forest(features):
     assert model["model"].random_state == 17
     assert np.isfinite(model.predict_proba(features)).all()
 
+def test_adaboost_uses_tuned_parameters_and_congestion(features):
+    from optuna.trial import FixedTrial
+    from sklearn.ensemble import AdaBoostClassifier
+
+    from flightdelay.models.spaces import SEARCH_SPACES
+
+    trial = FixedTrial({"n_estimators": 100, "learning_rate": 0.2})
+    params = SEARCH_SPACES["adaboost"](trial)
+    model = build_model("adaboost", params, seed=17)
+    classifier = model["model"]
+    assert isinstance(classifier, AdaBoostClassifier)
+    assert classifier.n_estimators == 100
+    assert classifier.learning_rate == 0.2
+    assert classifier.random_state == 17
+
+    # Overdue departures are the only input that changes between these predictions.
+    late = np.arange(len(features)) % 2
+    model.fit(features.assign(g3_overdue_now=3 * late), late)
+    future = features.iloc[[0, 0]].assign(
+        g1_origin="unseen", g1_distance=np.nan, g3_overdue_now=[0, 3]
+    )
+    np.testing.assert_array_equal(model.predict(future), [0, 1])
+    np.testing.assert_allclose(model.predict_proba(future).sum(axis=1), [1, 1])
+
+
 def test_logreg_scaler_uses_training_rows_only(features):
     model = build_model("logreg", {}, 0)
     model.fit(features, np.arange(len(features)) % 2)
