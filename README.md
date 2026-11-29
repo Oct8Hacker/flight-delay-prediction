@@ -17,7 +17,7 @@ predictable from which kind of information (schedule, history, airport congestio
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate   |  macOS/Linux: source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e ".[dev,ui]"
 pytest -q
 ```
 
@@ -136,8 +136,9 @@ LightGBM on a sample of training flights from the last development fold and save
 predictions for later validation flights at both checkpoints. The dashboard labels
 these results **Development preview**. It also shows the feature ladder and lead-time
 reports from `scripts/run_analysis.py` when they are available. After the final-run
-lock records completion, the dashboard can read the holdout predictions and calibration
-directly from `reports/test/`.
+lock records completion, the dashboard reads the holdout predictions and calibration
+from `reports/test/`. Keep the matching 6h and 1h feature tables in `data/processed/`
+so it can look up the carrier, destination, and airport congestion by flight ID.
 
 ### Flights and schedule outputs
 

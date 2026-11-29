@@ -6,7 +6,8 @@ import pandas as pd
 import streamlit as st
 
 from flightdelay.config import Config, load_config
-from flightdelay.dashboard import flight_catalog, flight_predictions, prediction_files
+from flightdelay.dashboard import flight_catalog, flight_context, flight_predictions, prediction_files
+from flightdelay.features.build import features_path
 
 MODEL_LABELS = {
     "majority": "Majority baseline", "hist_rate": "Historical-rate baseline",
@@ -30,6 +31,18 @@ def cached_prediction(path, version, flight_id):
     return flight_predictions(path, flight_id)
 
 
+@st.cache_data(show_spinner=False)
+def cached_context(path, version, flight_ids):
+    return flight_context(path, flight_ids)
+
+
+def checkpoint_context(cfg: Config, checkpoint, flight_ids):
+    path = features_path(cfg, checkpoint)
+    if not path.is_file():
+        return pd.DataFrame()
+    return cached_context(path, path.stat().st_mtime_ns, flight_ids)
+
+
 def flight_label(row):
     route = row.origin
     if pd.notna(row.get("g1_dest")):
@@ -47,10 +60,11 @@ def show_flight(cfg: Config, sources):
 
     source = st.selectbox("Prediction source", list(sources)) if len(sources) > 1 else next(iter(sources))
     files = sources[source]
-    st.caption("Past flights scored on the development validation fold." if source == "Development preview"
-               else "Past flights scored in the completed final holdout run.")
+    holdout = source == "Final holdout"
+    st.caption("Past flights scored in the completed final holdout run." if holdout
+               else "Past flights scored on the development validation fold.")
 
-    catalog_path = next(iter(files.values()))
+    catalog_checkpoint, catalog_path = next(iter(files.items()))
     catalog = cached_catalog(catalog_path, catalog_path.stat().st_mtime_ns)
     if catalog.empty:
         st.info("The selected source has no saved flights.")
@@ -61,7 +75,10 @@ def show_flight(cfg: Config, sources):
     available_dates = departures["sched_dep_utc"].dt.date
     date = date_col.selectbox("Departure date (UTC)", sorted(available_dates.unique(), reverse=True),
                               format_func=lambda value: value.strftime("%d %b %Y"))
-    flights = departures.loc[available_dates == date].set_index("flight_id", drop=False)
+    flights = departures.loc[available_dates == date]
+    if holdout:
+        context = checkpoint_context(cfg, catalog_checkpoint, tuple(flights["flight_id"]))
+        flights = flights.drop(columns=context.columns, errors="ignore").join(context, on="flight_id")
     labels = {row.flight_id: flight_label(row) for _, row in flights.iterrows()}
     flight_id = st.selectbox("Scheduled flight", list(labels), format_func=labels.__getitem__)
     checkpoint_col, model_col = st.columns(2)
@@ -81,6 +98,11 @@ def show_flight(cfg: Config, sources):
                                 format_func=lambda value: MODEL_LABELS.get(value, value))
     probability = probabilities[model]
     cutoff = row.sched_dep_utc - pd.Timedelta(hours=checkpoint)
+    overdue = row.get("g3_overdue_now")
+    if holdout:
+        context = checkpoint_context(cfg, checkpoint, (flight_id,))
+        if flight_id in context.index and "g3_overdue_now" in context.columns:
+            overdue = context.at[flight_id, "g3_overdue_now"]
 
     with st.container(border=True):
         forecast, context = st.columns([3, 2])
@@ -88,8 +110,8 @@ def show_flight(cfg: Config, sources):
         forecast.progress(probability)
         forecast.caption(f"Prediction checkpoint · {cutoff:%d %b %Y, %H:%M} UTC")
         context.write(f"**Scheduled departure**  {row.sched_dep_utc:%H:%M} UTC")
-        if pd.notna(row.get("g3_overdue_now")):
-            context.write(f"**Overdue flights at {row.origin}**  {int(row['g3_overdue_now'])}")
+        if pd.notna(overdue):
+            context.write(f"**Overdue flights at {row.origin}**  {int(overdue)}")
         if pd.notna(row.get("late")):
             outcome = "Delayed" if row["late"] == 1 else "Below the delay threshold"
             context.write(f"**Observed outcome**  {outcome} ({row.dep_delay_min:+g} min)")

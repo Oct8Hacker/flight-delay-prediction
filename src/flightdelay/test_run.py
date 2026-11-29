@@ -37,7 +37,6 @@ import pyarrow.parquet as pq
 from flightdelay.config import REPO_ROOT, Config
 from flightdelay.evaluate import score
 from flightdelay.models.registry import build_model
-from flightdelay.predictions import FLIGHT_CONTEXT_COLUMNS
 from flightdelay.split import make_splits, time_stratified_sample
 
 TUNED_DIR = REPO_ROOT / "configs" / "tuned"
@@ -231,7 +230,7 @@ def _scored_run(cfg, models, checkpoints, settings, best, force, analyses, out_d
     for h in checkpoints:
         dev, test, cols = _load(cfg, h)
         n_test[_h(h)] = len(test)
-        keep = META_COLS + [c for c in (*SLICE_COLS, *FLIGHT_CONTEXT_COLUMNS) if c in test.columns]
+        keep = META_COLS + [c for c in SLICE_COLS if c in test.columns]
         pred = test[keep].reset_index(drop=True)
         best_estimator = None
         for m in models:

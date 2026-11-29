@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 
-from flightdelay.predictions import model_probability_columns
+from flightdelay.predictions import FLIGHT_CONTEXT_COLUMNS, model_probability_columns
 
 CATALOG_COLUMNS = ["flight_id", "sched_dep_utc", "origin"]
 
@@ -31,6 +31,17 @@ def flight_catalog(path: Path) -> pd.DataFrame:
     columns = pq.ParquetFile(path).schema_arrow.names
     display = [c for c in ("g1_dest", "g1_carrier") if c in columns]
     return pd.read_parquet(path, columns=CATALOG_COLUMNS + display).sort_values("sched_dep_utc")
+
+
+def flight_context(path: Path, flight_ids: Sequence[int]) -> pd.DataFrame:
+    """Read display fields from one checkpoint's feature table for the requested flights."""
+    available = pq.ParquetFile(path).schema_arrow.names
+    columns = [column for column in FLIGHT_CONTEXT_COLUMNS if column in available]
+    context = pd.read_parquet(path, columns=["flight_id", *columns],
+                              filters=[("flight_id", "in", list(flight_ids))]).set_index("flight_id")
+    if not context.index.is_unique:
+        raise ValueError(f"Duplicate flight IDs in {path.name}.")
+    return context
 
 
 def flight_predictions(path: Path, flight_id) -> tuple[pd.Series, dict[str, float]]:
