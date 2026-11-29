@@ -50,3 +50,59 @@ def test_ladder_adds_congestion_and_keeps_the_baselines(analysis_data):
     assert runs.loc[runs["model"] == "majority", "pr_auc"].tolist() == [0.5] * 10
     tree = runs.loc[runs["model"] == "decision_tree"].groupby("n_groups")["pr_auc"].mean()
     assert tree.to_dict() == {1: 0.5, 2: 0.5, 3: 1.0, 4: 1.0, 5: 1.0}
+
+
+def test_lead_time_reuses_the_flights_after_reordering(analysis_data):
+    from flightdelay.analysis.time_curve import time_curve
+
+    cfg, frame = analysis_data
+    for checkpoint in cfg.time_curve_hours:
+        features = frame if checkpoint <= 3 else frame.assign(g3_overdue=0)
+        if checkpoint == 1:
+            features = features.drop(index=8)  # The holdout row is outside the matched cohort.
+        write_features(features.sample(frac=1, random_state=int(checkpoint * 10)), cfg, checkpoint)
+
+    runs = time_curve(cfg, {"decision_tree": {"max_depth": 1}}, reference_checkpoint=6)
+
+    assert len(runs) == 5 * 2
+    assert set(runs["seed"]) == {0, 1}
+    assert set(runs["settings_checkpoint"]) == {6}
+    assert runs.groupby("checkpoint")["pr_auc"].mean().to_dict() == {
+        12: 0.5, 6: 0.5, 3: 1.0, 1: 1.0, 0.5: 1.0,
+    }
+
+
+def test_lead_time_rejects_a_missing_development_flight(analysis_data):
+    from flightdelay.analysis.time_curve import time_curve
+
+    cfg, frame = analysis_data
+    for checkpoint in cfg.time_curve_hours:
+        write_features(frame.drop(index=4) if checkpoint == 1 else frame, cfg, checkpoint)
+
+    with pytest.raises(ValueError, match="same development flights"):
+        time_curve(cfg, {"majority": {}}, reference_checkpoint=6)
+
+
+def test_analysis_command_writes_fold_scores_summaries_and_figures(analysis_data, tmp_path, monkeypatch):
+    from scripts import run_analysis
+
+    cfg, frame = analysis_data
+    for checkpoint in cfg.time_curve_hours:
+        write_features(frame, cfg, checkpoint)
+    tuned = tmp_path / "tuned"
+    tuned.mkdir()
+    for checkpoint in cfg.checkpoint_hours:
+        (tuned / f"majority_T{checkpoint}h.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(run_analysis, "load_config", lambda *_: cfg)
+
+    run_analysis.main(["--model", "majority", "--tuned-dir", str(tuned)])
+
+    out = cfg.paths["reports"] / "analysis"
+    ladder = pd.read_csv(out / "ladder_cv.csv")
+    curve = pd.read_csv(out / "time_curve_cv.csv")
+    assert len(ladder) == 2 * 5 * 2
+    assert len(curve) == 5 * 2
+    assert pd.read_csv(out / "ladder_summary.csv")["pr_auc_mean"].tolist() == [0.5] * 10
+    assert pd.read_csv(out / "time_curve_summary.csv")["roc_auc_std"].tolist() == [0.0] * 5
+    for figure in ("ladder_T6h.png", "ladder_T1h.png", "time_curve.png"):
+        assert (out / figure).read_bytes().startswith(b"\x89PNG")

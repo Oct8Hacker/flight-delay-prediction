@@ -102,12 +102,21 @@ python scripts/download_data.py                     # Task 1, BTS flight data
 python scripts/download_data.py --source airports   # Task 2, airport time-zone lookup
 python scripts/build_dataset.py                     # Task 3, 10
 python scripts/download_data.py --source weather    # After Task 3 writes configs/airports_top30.txt
+python scripts/build_dataset.py --stage features --checkpoint 12 --checkpoint 6 --checkpoint 3 --checkpoint 1 --checkpoint 0.5
 python scripts/tune.py --checkpoint 6 --all
+python scripts/tune.py --checkpoint 1 --all
 python scripts/run_cv.py --checkpoint 6
-python scripts/run_test.py           # runs ONCE
+python scripts/run_cv.py --checkpoint 1
 python scripts/run_analysis.py
+python scripts/run_test.py           # runs ONCE
 python scripts/make_tables.py
 ```
+
+The development analyses write fold-and-seed scores, mean and standard deviation tables,
+and ROC-AUC and PR-AUC figures to `reports/analysis/`. The feature ladder fixes model settings
+within each benchmark checkpoint as it adds G1 through G5. The lead-time curve uses the
+same development flights and the 6h tuned settings at all five horizons by default.
+For just one experiment, use `--analysis ladder` or `--analysis time-curve`.
 
 ### Flights and schedule outputs
 
