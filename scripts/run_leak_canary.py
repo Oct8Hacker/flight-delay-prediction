@@ -11,12 +11,15 @@ from flightdelay.data.airports import load_airports
 from flightdelay.models.registry import MODEL_NAMES
 from flightdelay.test_run import TUNED_DIR, settings_path
 
+CANARY_MODELS = [name for name in MODEL_NAMES if name not in {"majority", "hist_rate"}]
+
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--checkpoint", type=float, help="Benchmark checkpoint in hours. Defaults to 6h.")
-    parser.add_argument("--model", choices=MODEL_NAMES, default="lightgbm")
+    parser.add_argument("--model", choices=CANARY_MODELS, default="lightgbm",
+                        help="Choose a model that can use the added feature. Defaults to LightGBM.")
     parser.add_argument("--tuned-dir", type=Path, default=TUNED_DIR)
     args = parser.parse_args(argv)
     cfg = load_config(args.config)

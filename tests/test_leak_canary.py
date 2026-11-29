@@ -35,6 +35,16 @@ def test_canary_rejects_holdout_flights():
         previous_arrival_canary(target, schedule, cfg, checkpoint=1, tz=TZ)
 
 
+@pytest.mark.parametrize("model", ["majority", "hist_rate"])
+def test_canary_command_rejects_baselines_that_ignore_the_future_feature(model, capsys):
+    from scripts import run_leak_canary
+
+    with pytest.raises(SystemExit) as error:
+        run_leak_canary.main(["--model", model])
+    assert error.value.code == 2
+    assert f"invalid choice: '{model}'" in capsys.readouterr().err
+
+
 @pytest.mark.filterwarnings("ignore:Skipping features without any observed values:UserWarning")
 def test_canary_command_compares_same_development_folds_without_editing_features(tmp_path, monkeypatch):
     from flightdelay.analysis.canary import CANARY_COLUMN
