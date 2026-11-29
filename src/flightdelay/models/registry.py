@@ -1,13 +1,14 @@
 """Construct fresh estimators so fitted parameters cannot cross validation folds."""
 
 import numpy as np
-from sklearn.base import BaseEstimator, ClassifierMixin
+import pandas as pd
+from sklearn.base import BaseEstimator, ClassifierMixin, TransformerMixin
 from sklearn.decomposition import PCA
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
-from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, StandardScaler
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, OrdinalEncoder, StandardScaler
+from sklearn.ensemble import AdaBoostClassifier, GradientBoostingClassifier, RandomForestClassifier
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.dummy import DummyClassifier
 from sklearn.pipeline import Pipeline
@@ -62,8 +63,72 @@ def _decision_tree(params, seed):
 
 
 def _random_forest(params, seed):
-    return _tree_pipeline(RandomForestClassifier(random_state=seed, **params))
+    # All cores: sklearn's forest is single-threaded by default; the fitted trees are the same.
+    return _tree_pipeline(RandomForestClassifier(random_state=seed, **{"n_jobs": -1, **params}))
 
+
+
+def _adaboost(params, seed):
+    return _tree_pipeline(AdaBoostClassifier(random_state=seed, **params))
+
+
+def _gradient_boosting(params, seed):
+    return _tree_pipeline(GradientBoostingClassifier(random_state=seed, **params))
+
+
+class _NativeCategories(TransformerMixin, BaseEstimator):
+    """Use training category codes on later rows, with unseen categories treated as missing."""
+
+    def fit(self, X, y=None):
+        self.categories_ = {
+            column: pd.Categorical(X[column]).remove_unused_categories().categories
+            for column in _categorical(X)
+        }
+        return self
+
+    def transform(self, X):
+        check_is_fitted(self, "categories_")
+        return X.assign(**{
+            column: pd.Categorical.from_codes(categories.get_indexer(X[column]), categories=categories)
+            for column, categories in self.categories_.items()
+        })
+
+
+def _xgboost(params, seed):
+    from xgboost import XGBClassifier
+
+    return Pipeline([
+        ("preprocess", _NativeCategories()),
+        ("model", XGBClassifier(tree_method="hist", enable_categorical=True, random_state=seed, **params)),
+    ])
+
+
+def _lightgbm(params, seed):
+    from lightgbm import LGBMClassifier
+
+    return Pipeline([
+        ("preprocess", _NativeCategories()),
+        ("model", LGBMClassifier(random_state=seed, verbosity=-1, **params)),
+    ])
+
+
+def _catboost_categories(X):
+    # CatBoost needs a string label for missing categories and hashes unseen labels itself.
+    return X.assign(**{
+        column: X[column].astype("string").fillna("__missing__").astype("category")
+        for column in _categorical(X)
+    })
+
+
+def _catboost(params, seed):
+    from flightdelay.models._catboost import DataFrameCatBoostClassifier
+
+    return Pipeline([
+        ("preprocess", FunctionTransformer(_catboost_categories)),
+        ("model", DataFrameCatBoostClassifier(
+            random_seed=seed, verbose=False, allow_writing_files=False, **params
+        )),
+    ])
 
 
 def _linear_preprocessor():
@@ -96,6 +161,11 @@ MODEL_BUILDERS = {
     "random_forest": _random_forest,
     "logreg": _logreg,
     "pca_logreg": _pca_logreg,
+    "adaboost": _adaboost,
+    "sklearn_gb": _gradient_boosting,
+    "xgboost": _xgboost,
+    "lightgbm": _lightgbm,
+    "catboost": _catboost,
 }
 MODEL_NAMES = list(MODEL_BUILDERS)
 

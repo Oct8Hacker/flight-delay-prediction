@@ -1,0 +1,6 @@
+{
+  "n_estimators": 150,
+  "max_depth": 16,
+  "min_samples_leaf": 13,
+  "max_features": "sqrt"
+}

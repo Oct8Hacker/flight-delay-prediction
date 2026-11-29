@@ -104,7 +104,7 @@ Every derived feature carries an "as-of" time, and the feature builder only read
 - PCA: one-hot + scaled features → PCA → Logistic Regression, compared with the same LR without PCA. Includes an explained-variance curve and AUC vs n_components.
 - Tuning **[Claude's call]:** Optuna with the same trial budget per model, objective = mean validation PR-AUC across folds.
   Tune on a time-stratified subsample if a full run is too slow on laptops. The final reported CV uses the full data.
-- Class imbalance (~20% late): no resampling by default. Compare `class_weight` in tuning. Metrics are threshold-free.
+- Class imbalance (~20% late): no resampling and no class weighting (kept out of tuning so predicted probabilities stay calibrated for the Brier score). Metrics are threshold-free.
 
 ## 8. Extra analysis (the 6-mark, resume-defining part)
 1. **Information ladder:** add G1 → G2 → G3 → G4 → G5 cumulatively and measure PR-AUC at both checkpoints. This answers "how much delay is predictable from which kind of information".

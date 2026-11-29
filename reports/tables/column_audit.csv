@@ -11,9 +11,11 @@ BTS raw (read),DepDelay,BTS,outcome-like,Minutes late at departure: the source o
 BTS raw (read),CRSArrTime,BTS,known-in-advance,Scheduled local arrival time.
 BTS raw (read),ArrDelay,BTS,outcome-like,"Minutes late at arrival, known only after this flight lands. Never a feature for this flight. Other flights' values enter features only through an actual time <= T."
 BTS raw (read),CRSElapsedTime,BTS,known-in-advance,Scheduled block time in minutes.
-BTS raw (read),Cancelled,BTS,outcome-like,"Cancellation flag. BTS gives no time for it, so it can never be shown to be known by T. A cancelled leg counts as 'not departed by T'."
-BTS raw (read),Diverted,BTS,outcome-like,"Diversion flag. BTS gives no time for it, so it can never be shown to be known by T. A diverted leg counts as 'departed, not arrived'."
+BTS raw (read),Cancelled,BTS,outcome-like,"Cancellation flag. BTS gives no time for it, so it can never be shown to be known by T. Builders never read it. A cancelled leg has departed by T only if BTS recorded a departure (pushback before the cancellation) at or before T."
+BTS raw (read),Diverted,BTS,outcome-like,"Diversion flag. BTS gives no time for it, so it can never be shown to be known by T. Builders never read it. A diverted leg has arrived by T only if it reached its scheduled destination (DivArrDelay) at or before T."
 BTS raw (read),Distance,BTS,known-in-advance,"Distance between the airports in miles, fixed by the route."
+"BTS raw (diversion, schedule only)",DivReachedDest,BTS,outcome-like,"Whether a diverted flight reached its scheduled destination. Used only to decide whether the schedule's actual_arr_utc exists. BTS gives no time for it, so it can never be shown to be known by T."
+"BTS raw (diversion, schedule only)",DivArrDelay,BTS,outcome-like,Arrival delay at the scheduled destination for a diverted flight that reached it. Enters the schedule as actual_arr_utc. Never a feature for this flight. Other flights' values enter features only through an actual time <= T.
 BTS raw (not read),DepTimeBlk,BTS (not read),known-in-advance,Scheduled departure hour block. Redundant with CRSDepTime.
 BTS raw (not read),ArrTimeBlk,BTS (not read),known-in-advance,Scheduled arrival hour block. Redundant with CRSArrTime.
 BTS raw (not read),DepDelayMinutes,BTS (not read),outcome-like,DepDelay floored at 0: this flight's outcome.
@@ -39,10 +41,10 @@ BTS raw (not read),FirstDepTime,BTS (not read),outcome-like,First gate departure
 BTS raw (not read),TotalAddGTime,BTS (not read),outcome-like,Extra gate time after a gate return.
 BTS raw (not read),LongestAddGTime,BTS (not read),outcome-like,Extra gate time after a gate return.
 BTS raw (not read),DivAirportLandings,BTS (not read),outcome-like,"Diversion detail. BTS gives no time for it, so it can never be shown to be known by T."
-Cleaned flights,flight_id,clean_bts,known-in-advance,Row identifier (meta column). Never a feature.
+Cleaned flights,flight_id,clean_bts,known-in-advance,"BTS source-row position in the chronologically ordered archives, shared with the raw schedule, so cleaned IDs have gaps. Meta column. Never a feature."
 Cleaned flights,fl_date,BTS FlightDate,known-in-advance,"BTS scheduled date. A 2400 departure keeps the previous day here, so 'today' uses the origin-local date of sched_dep_utc instead."
 Cleaned flights,carrier,BTS Reporting_Airline,known-in-advance,Operating carrier from the schedule.
-Cleaned flights,tail,BTS Tail_Number,known-in-advance,Normalised tail (N-prefixed). NaN when missing or invalid. Same planned-vs-flown limitation as Tail_Number.
+Cleaned flights,tail,BTS Tail_Number,known-in-advance,"Tail from clean.normalize_tail_numbers: the N prefix is restored for tails like Allegiant's 323NV, and only empty values become NaN. Same planned-vs-flown limitation as Tail_Number."
 Cleaned flights,flight_num,BTS Flight_Number_Reporting_Airline,known-in-advance,Scheduled flight number.
 Cleaned flights,origin,BTS Origin,known-in-advance,Scheduled origin.
 Cleaned flights,dest,BTS Dest,known-in-advance,Scheduled destination.
@@ -56,6 +58,19 @@ Cleaned flights,dep_delay_min,BTS DepDelay,outcome-like,"This flight's own outco
 Cleaned flights,arr_delay_min,BTS ArrDelay,outcome-like,This flight's arrival delay. Never a feature for this flight. Other flights' values enter features only through an actual time <= T.
 Cleaned flights,diverted,BTS Diverted,outcome-like,"BTS gives no time for it, so it can never be shown to be known by T. Builders must not read it for any flight."
 Cleaned flights,late,dep_delay_min >= 15,outcome-like,The label.
+Raw schedule,flight_id,clean_bts,known-in-advance,"BTS source-row position in the chronologically ordered archives, shared with the raw schedule, so cleaned IDs have gaps. Meta column. Never a feature."
+Raw schedule,fl_date,BTS FlightDate,known-in-advance,"BTS scheduled date. A 2400 departure keeps the previous day here, so 'today' uses the origin-local date of sched_dep_utc instead."
+Raw schedule,carrier,BTS Reporting_Airline,known-in-advance,Operating carrier from the schedule.
+Raw schedule,tail,BTS Tail_Number,known-in-advance,"Tail from clean.normalize_tail_numbers: the N prefix is restored for tails like Allegiant's 323NV, and only empty values become NaN. Same planned-vs-flown limitation as Tail_Number."
+Raw schedule,flight_num,BTS Flight_Number_Reporting_Airline,known-in-advance,Scheduled flight number.
+Raw schedule,origin,BTS Origin,known-in-advance,Scheduled origin.
+Raw schedule,dest,BTS Dest,known-in-advance,Scheduled destination.
+Raw schedule,sched_dep_utc,"FlightDate + CRSDepTime, origin tz",known-in-advance,Scheduled departure in UTC. T is defined from it (T = sched_dep_utc - h).
+Raw schedule,sched_arr_utc,sched_dep_utc + CRSElapsedTime,known-in-advance,Scheduled arrival in UTC.
+Raw schedule,actual_dep_utc,sched_dep_utc + DepDelay,outcome-like,"Actual departure whenever BTS records one, also for a flight cancelled after pushback. An event time: other flights' values enter features only when it is <= T."
+Raw schedule,actual_arr_utc,sched_arr_utc + ArrDelay (or DivArrDelay),outcome-like,"Actual arrival, also for a diverted leg that reached its scheduled destination. NaT otherwise. An event time: used only when it is <= T."
+Raw schedule,cancelled,BTS Cancelled,outcome-like,"BTS gives no time for it, so it can never be shown to be known by T. Kept so every scheduled leg is visible. Builders must not read it."
+Raw schedule,diverted,BTS Diverted,outcome-like,"BTS gives no time for it, so it can never be shown to be known by T. Builders must not read it for any flight."
 Weather (clean_asos),iata,IEM station -> airport,static,"Station-to-airport mapping, reference data."
 Weather (clean_asos),obs_utc,IEM ASOS valid time,observed-by-T,Observation time: the as-of time of every weather value.
 Weather (clean_asos),temp_f,IEM ASOS,observed-by-T,Reported in a METAR. Observed-by-T only when obs_utc <= T (and <= 3 h old).
@@ -72,7 +87,47 @@ Airports reference,iata,OurAirports + timezonefinder,static,"Airport code, refer
 Airports reference,lat,OurAirports + timezonefinder,static,"Airport location, reference data."
 Airports reference,lon,OurAirports + timezonefinder,static,"Airport location, reference data."
 Airports reference,tz,OurAirports + timezonefinder,static,IANA time zone used to convert local schedule times to UTC.
+G1 Schedule,g1_hour_local,"BTS schedule: CRSDepTime, origin time zone",known-in-advance,Scheduled departure hour in the origin's local time; fixed when the schedule is published.
+G1 Schedule,g1_dow,"BTS schedule: CRSDepTime, origin time zone",known-in-advance,Local day of week of the scheduled departure (Mon=0); calendar fact known in advance.
+G1 Schedule,g1_month,"BTS schedule: CRSDepTime, origin time zone",known-in-advance,Local month of the scheduled departure; calendar fact known in advance.
+G1 Schedule,g1_days_to_next_holiday,US federal holiday calendar (python-holidays),known-in-advance,Days until the next US federal holiday (capped at 8); holiday dates are fixed in advance.
+G1 Schedule,g1_days_since_holiday,US federal holiday calendar (python-holidays),known-in-advance,Days since the last US federal holiday (capped at 8); holiday dates are fixed in advance.
+G1 Schedule,g1_carrier,BTS schedule: Reporting_Airline,static,Reporting (operating) carrier of the flight; identity fixed in the schedule.
+G1 Schedule,g1_origin,BTS schedule: Origin,static,Departure airport; identity fixed in the schedule.
+G1 Schedule,g1_dest,BTS schedule: Dest,static,Arrival airport; identity fixed in the schedule.
+G1 Schedule,g1_distance,BTS schedule: Distance,known-in-advance,Great-circle route distance; property of the scheduled route.
+G1 Schedule,g1_sched_block_min,BTS schedule: CRSElapsedTime,known-in-advance,Scheduled gate-to-gate time; published with the schedule (padding is a known airline choice).
 G2 History,g2_rate_carrier,BTS cleaned departures: carrier,observed-by-T,Only actual departures in the 90 completed UTC days before the checkpoint supply the group and network prior; test rows use the frozen development snapshot.
 G2 History,g2_rate_origin,BTS cleaned departures: origin,observed-by-T,Only actual departures in the 90 completed UTC days before the checkpoint supply the group and network prior; test rows use the frozen development snapshot.
 G2 History,g2_rate_route,"BTS cleaned departures: origin, dest",observed-by-T,Only actual departures in the 90 completed UTC days before the checkpoint supply the group and network prior; test rows use the frozen development snapshot.
 G2 History,g2_rate_carrier_origin_hour,"BTS cleaned departures: carrier, origin, scheduled UTC departure hour",observed-by-T,Only actual departures in the 90 completed UTC days before the checkpoint supply the group and network prior; test rows use the frozen development snapshot.
+G3 Congestion,g3_deps_last3h,BTS raw schedule: origin and actual departure,observed-by-T,"Count other departures from the target origin in (T - window, T]."
+G3 Congestion,g3_mean_delay_last3h,BTS raw schedule: scheduled and actual departure,observed-by-T,Average the signed delays of those observed departures.
+G3 Congestion,g3_late_share_last3h,BTS raw schedule: scheduled and actual departure,observed-by-T,Share of those observed departures delayed by at least the late threshold.
+G3 Congestion,g3_dest_arr_late_share_last3h,BTS raw schedule: destination and gate times,observed-by-T,"Share of other arrivals at the target origin in (T - window, T] delayed by at least the late threshold. Scheduled and actual departures must each be at or before their respective arrivals."
+G3 Congestion,g3_overdue_now,BTS raw schedule: origin and departure times,observed-by-T,"Count other flights at the target origin scheduled in [T - window, T) with no observed departure by T. The final cancellation flag is not used."
+G4 Weather,g4_temp_f,IEM ASOS/METAR: temp_f,observed-by-T,Measurement from the latest origin observation at or before the checkpoint and within the age limit.
+G4 Weather,g4_wind_kt,IEM ASOS/METAR: wind_kt,observed-by-T,Measurement from the latest origin observation at or before the checkpoint and within the age limit.
+G4 Weather,g4_gust_kt,IEM ASOS/METAR: gust_kt,observed-by-T,Measurement from the latest origin observation at or before the checkpoint and within the age limit.
+G4 Weather,g4_vis_mi,IEM ASOS/METAR: vis_mi,observed-by-T,Measurement from the latest origin observation at or before the checkpoint and within the age limit.
+G4 Weather,g4_ceiling_ft,IEM ASOS/METAR: ceiling_ft,observed-by-T,Measurement from the latest origin observation at or before the checkpoint and within the age limit.
+G4 Weather,g4_precip_in,IEM ASOS/METAR: precip_in,observed-by-T,Measurement from the latest origin observation at or before the checkpoint and within the age limit.
+G4 Weather,g4_ts,IEM ASOS/METAR: wx_ts,observed-by-T,Measurement from the latest origin observation at or before the checkpoint and within the age limit.
+G4 Weather,g4_snow,IEM ASOS/METAR: wx_snow,observed-by-T,Measurement from the latest origin observation at or before the checkpoint and within the age limit.
+G4 Weather,g4_fog,IEM ASOS/METAR: wx_fog,observed-by-T,Measurement from the latest origin observation at or before the checkpoint and within the age limit.
+G4 Weather,g4_rain,IEM ASOS/METAR: wx_rain,observed-by-T,Measurement from the latest origin observation at or before the checkpoint and within the age limit.
+G4 Weather,g4_obs_age_min,IEM ASOS/METAR: obs_utc,observed-by-T,Minutes from the selected observation to the checkpoint.
+G4 Weather,g4_wx_missing,IEM ASOS/METAR: obs_utc,observed-by-T,Whether no observation at the origin is available within the checkpoint's lookback window.
+G5 Rotation,g5_has_prev_leg,BTS schedule: same tail's legs,known-in-advance,"Previous leg = same tail's latest scheduled departure before this one, within 18 h."
+G5 Rotation,g5_sched_turn_min,BTS schedule: same tail's legs,known-in-advance,Scheduled turnaround: both times are from the schedule.
+G5 Rotation,g5_prev_same_station,BTS schedule: same tail's legs,known-in-advance,Whether the previous leg lands at this flight's origin. 0 means a leg is missing between them.
+G5 Rotation,g5_prev_departed_by_T,BTS actual times of the same tail's earlier legs,observed-by-T,"Previous leg's actual departure <= T, also for a leg cancelled after pushback."
+G5 Rotation,g5_prev_dep_delay,BTS actual times of the same tail's earlier legs,observed-by-T,Shown only if the previous leg departed by T.
+G5 Rotation,g5_prev_min_delay_by_T,BTS actual times of the same tail's earlier legs,observed-by-T,"Its delay if departed by T, else the lower bound max(0, T - scheduled departure)."
+G5 Rotation,g5_prev_arrived_by_T,BTS actual times of the same tail's earlier legs,observed-by-T,Previous leg's actual arrival <= T. A diverted leg arrives only if it reached its scheduled destination (BTS DivArrDelay).
+G5 Rotation,g5_prev_arr_delay,BTS actual times of the same tail's earlier legs,observed-by-T,Shown only if the previous leg arrived by T.
+G5 Rotation,g5_inbound_slack_min,BTS actual times of the same tail's earlier legs,observed-by-T,Scheduled departure minus the earliest inbound arrival consistent with what is known at T.
+G5 Rotation,g5_known_late_inbound,BTS actual times of the same tail's earlier legs,observed-by-T,Slack < 0: by T it is certain the aircraft cannot be in by scheduled departure.
+G5 Rotation,g5_prev2_dep_delay,BTS actual times of the same tail's earlier legs,observed-by-T,"Leg before the previous one, shown only if it departed by T."
+G5 Rotation,g5_legs_sched_before,BTS schedule: same tail's legs,known-in-advance,Same tail's legs scheduled earlier on this flight's origin-local day (not fl_date: 2400 rule).
+G5 Rotation,g5_legs_flown_by_T,BTS actual times of the same tail's earlier legs,observed-by-T,"Of those legs, how many had actually departed by T."

@@ -32,6 +32,7 @@ from pathlib import Path
 import pandas as pd
 
 from flightdelay.config import REPO_ROOT
+from flightdelay.data.bts import BTS_COLUMNS
 
 AUDIT_TYPES = ("known-in-advance", "observed-by-T", "static", "outcome-like")
 KNOWN, OBSERVED, STATIC, OUTCOME = AUDIT_TYPES
@@ -63,9 +64,24 @@ _OTHERS = ("Never a feature for this flight. Other flights' values enter feature
            "through an actual time <= T.")
 _UNDATED = "BTS gives no time for it, so it can never be shown to be known by T."
 
-# The 15 columns read by ``flightdelay.data.bts.read_bts_month`` (BTS_COLUMNS), in reader
-# order. TODO: import BTS_COLUMNS once the BTS download PR is on main.
-BTS_READ: list[AuditRow] = as_rows([
+
+
+def _in_reader_order(rows: list[AuditRow], columns: Iterable[str]) -> list[AuditRow]:
+    """``rows`` in the reader's column order. Every column read needs exactly one row."""
+    by_column = {r.column: r for r in rows}
+    columns = tuple(columns)
+    missing = [c for c in columns if c not in by_column]
+    if missing:
+        raise ValueError(f"BTS columns read with no audit row: {missing}")
+    extra = [c for c in by_column if c not in columns]
+    if extra:
+        raise ValueError(f"audit rows for BTS columns not read by the reader: {extra}")
+    return [by_column[c] for c in columns]
+
+
+# The 15 columns read by ``flightdelay.data.bts.read_bts_month``, in reader order
+# (``BTS_COLUMNS``). Importing fails if the reader and these rows disagree.
+BTS_READ: list[AuditRow] = _in_reader_order(as_rows([
     ("FlightDate", "BTS", KNOWN, "Scheduled local date of departure, published with the schedule."),
     ("Reporting_Airline", "BTS", KNOWN, "Operating carrier, fixed by the schedule."),
     ("Tail_Number", "BTS", KNOWN,
@@ -85,12 +101,24 @@ BTS_READ: list[AuditRow] = as_rows([
     ("ArrDelay", "BTS", OUTCOME, "Minutes late at arrival, known only after this flight lands. " + _OTHERS),
     ("CRSElapsedTime", "BTS", KNOWN, "Scheduled block time in minutes."),
     ("Cancelled", "BTS", OUTCOME,
-     "Cancellation flag. " + _UNDATED + " A cancelled leg counts as 'not departed by T'."),
+     "Cancellation flag. " + _UNDATED + " Builders never read it. A cancelled leg has departed "
+     "by T only if BTS recorded a departure (pushback before the cancellation) at or before T."),
     ("Diverted", "BTS", OUTCOME,
-     "Diversion flag. " + _UNDATED + " A diverted leg counts as 'departed, not arrived'."),
+     "Diversion flag. " + _UNDATED + " Builders never read it. A diverted leg has arrived by T "
+     "only if it reached its scheduled destination (DivArrDelay) at or before T."),
     ("Distance", "BTS", KNOWN, "Distance between the airports in miles, fixed by the route."),
-])
+]), BTS_COLUMNS)
 BTS_READ_COLUMNS = tuple(r.column for r in BTS_READ)
+
+# Diversion fields read only to build the raw schedule (read_bts_month(include_diversion_details=True)).
+BTS_DIVERSION: list[AuditRow] = as_rows([
+    ("DivReachedDest", "BTS", OUTCOME,
+     "Whether a diverted flight reached its scheduled destination. Used only to decide whether the "
+     "schedule's actual_arr_utc exists. " + _UNDATED),
+    ("DivArrDelay", "BTS", OUTCOME,
+     "Arrival delay at the scheduled destination for a diverted flight that reached it. Enters the "
+     "schedule as actual_arr_utc. " + _OTHERS),
+])
 
 # Columns in the BTS file that we deliberately do not read. They are listed so the audit
 # shows they were considered and why they stay out.
@@ -129,14 +157,16 @@ BTS_NOT_READ: list[AuditRow] = as_rows(
 
 # The cleaned flights table (flightdelay.clean.clean_bts, data/interim/flights.parquet).
 CLEANED: list[AuditRow] = as_rows([
-    ("flight_id", "clean_bts", KNOWN, "Row identifier (meta column). Never a feature."),
+    ("flight_id", "clean_bts", KNOWN,
+     "BTS source-row position in the chronologically ordered archives, shared with the raw "
+     "schedule, so cleaned IDs have gaps. Meta column. Never a feature."),
     ("fl_date", "BTS FlightDate", KNOWN,
      "BTS scheduled date. A 2400 departure keeps the previous day here, so 'today' uses the "
      "origin-local date of sched_dep_utc instead."),
     ("carrier", "BTS Reporting_Airline", KNOWN, "Operating carrier from the schedule."),
     ("tail", "BTS Tail_Number", KNOWN,
-     "Normalised tail (N-prefixed). NaN when missing or invalid. Same planned-vs-flown "
-     "limitation as Tail_Number."),
+     "Tail from clean.normalize_tail_numbers: the N prefix is restored for tails like Allegiant's "
+     "323NV, and only empty values become NaN. Same planned-vs-flown limitation as Tail_Number."),
     ("flight_num", "BTS Flight_Number_Reporting_Airline", KNOWN, "Scheduled flight number."),
     ("origin", "BTS Origin", KNOWN, "Scheduled origin."),
     ("dest", "BTS Dest", KNOWN, "Scheduled destination."),
@@ -154,6 +184,23 @@ CLEANED: list[AuditRow] = as_rows([
     ("arr_delay_min", "BTS ArrDelay", OUTCOME, "This flight's arrival delay. " + _OTHERS),
     ("diverted", "BTS Diverted", OUTCOME, _UNDATED + " Builders must not read it for any flight."),
     ("late", "dep_delay_min >= 15", OUTCOME, "The label."),
+])
+
+# The raw schedule (flightdelay.clean.clean_bts_with_schedule, data/interim/schedule.parquet):
+# every scheduled leg, cancelled and diverted ones included. G3 and G5 read it for other flights.
+_SAME = {r.column: r for r in CLEANED}
+SCHEDULE: list[AuditRow] = as_rows([
+    *[_SAME[c] for c in ["flight_id", "fl_date", "carrier", "tail", "flight_num", "origin",
+                                "dest", "sched_dep_utc", "sched_arr_utc"]],
+    ("actual_dep_utc", "sched_dep_utc + DepDelay", OUTCOME,
+     "Actual departure whenever BTS records one, also for a flight cancelled after pushback. "
+     "An event time: other flights' values enter features only when it is <= T."),
+    ("actual_arr_utc", "sched_arr_utc + ArrDelay (or DivArrDelay)", OUTCOME,
+     "Actual arrival, also for a diverted leg that reached its scheduled destination. NaT "
+     "otherwise. An event time: used only when it is <= T."),
+    ("cancelled", "BTS Cancelled", OUTCOME,
+     _UNDATED + " Kept so every scheduled leg is visible. Builders must not read it."),
+    ("diverted", "BTS Diverted", OUTCOME, _UNDATED + " Builders must not read it for any flight."),
 ])
 
 # The cleaned weather table (flightdelay.data.weather.clean_asos).
@@ -177,8 +224,10 @@ AIRPORTS: list[AuditRow] = as_rows([
 
 STATIC_SECTIONS: dict[str, list[AuditRow]] = {
     "BTS raw (read)": BTS_READ,
+    "BTS raw (diversion, schedule only)": BTS_DIVERSION,
     "BTS raw (not read)": BTS_NOT_READ,
     "Cleaned flights": CLEANED,
+    "Raw schedule": SCHEDULE,
     "Weather (clean_asos)": WEATHER,
     "Airports reference": AIRPORTS,
 }
