@@ -21,13 +21,13 @@ time_curve_hours: [12, 6, 3, 1, 0.5]     # extra analysis only
 n_top_airports: 30
 
 # tuning / compute
-# Sized so tuning + CV fit in ~2 h per laptop when the models are split across the team.
-# Validation folds and the test period are always scored on every row.
+# Every fit (tuning, CV, test refit) trains on at most 200,000 week-stratified rows, as agreed
+# with the TA. Validation folds and the test period are always scored on every row.
 n_trials: 10
 tune_sample_frac: 0.05
 sample_only_models: ["majority", "hist_rate", "decision_tree", "random_forest", "logreg", "pca_logreg",
                      "adaboost", "sklearn_gb", "xgboost", "lightgbm", "catboost"]  # train on <= sample_only_rows
-sample_only_rows: 1000000
+sample_only_rows: 200000
 
 # feature windows
 congestion_window_h: 3

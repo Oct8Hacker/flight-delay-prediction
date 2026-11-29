@@ -18,8 +18,8 @@
 - Targets: flights whose origin is in the top 30 airports by departures in **dev data** (not test). Features use the full network.
 - All timestamps are tz-aware UTC. A feature may only read an event whose event time is ≤ T. Fitted transforms are fitted on training rows only.
 - Test is run once: `scripts/run_test.py` writes `reports/test/LOCK` and refuses to run again without `--force`.
-- Tuning: Optuna TPE, objective = mean validation PR-AUC over the 4 folds (seed 0), `n_trials: 25` per model per checkpoint, on a time-stratified sample of `tune_sample_frac: 0.15`.
-  `adaboost` and `sklearn_gb` always train on a time-stratified sample of `sample_only_rows: 1_000_000` training rows.
+- Tuning: Optuna TPE, objective = mean validation PR-AUC over the 4 folds (seed 0), `n_trials: 10` per model per checkpoint, on a time-stratified sample of `tune_sample_frac: 0.05`.
+  Every model (`sample_only_models`) trains on at most `sample_only_rows: 200_000` time-stratified training rows per fit (agreed with the TA); validation and test are scored on every row.
 - Code is written by AI agents, but every module has a docstring explaining *why* its leak-safety rule exists (for the viva).
 
 ## Review Focus
