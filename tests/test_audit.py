@@ -115,7 +115,17 @@ def test_unaudited_and_outcome_like_helpers(monkeypatch):
     assert outcome_like(cols) == ["g5_bad"]
 
 
-def test_write_audit_table(tmp_path):
+@pytest.mark.parametrize("missing_group", [None, "G4"], ids=["all-builders", "missing-builder"])
+def test_write_audit_table(tmp_path, monkeypatch, missing_group):
+    for group, name in audit.GROUP_MODULES.items():
+        module = None
+        if group != missing_group:
+            module = types.ModuleType(name)
+            setattr(module, f"{group}_AUDIT_ROWS", [
+                (f"{group.lower()}_example", "test source", "observed-by-T", "test justification"),
+            ])
+        monkeypatch.setitem(sys.modules, name, module)
+
     csv_path, md_path = write_audit_table(tmp_path / "column_audit")
     df = pd.read_csv(csv_path)
     assert list(df.columns) == ["section", "column", "source", "audit_type", "justification"]
@@ -124,16 +134,19 @@ def test_write_audit_table(tmp_path):
     assert "| column | type | justification | source |" in md
     for title in audit.GROUP_SECTIONS.values():
         assert f"## {title}" in md
+    placeholders = [line for line in md.splitlines() if "To be filled" in line]
+    if missing_group is None:
+        assert placeholders == []
+    else:
+        assert len(placeholders) == 1
+        assert placeholders[0].startswith(f"_To be filled by the {missing_group} owner:")
+
+
+def test_write_audit_table_includes_weather_rows(tmp_path):
+    csv_path, md_path = write_audit_table(tmp_path / "column_audit")
+    df = pd.read_csv(csv_path)
+    md = md_path.read_text(encoding="utf-8")
     g4 = df.loc[df["section"].eq(audit.GROUP_SECTIONS["G4"])]
     assert len(g4) == 12
     assert set(g4["audit_type"]) == {"observed-by-T"}
     assert all(f"`{column}`" in md for column in g4["column"])
-
-
-def test_write_audit_table_keeps_missing_group_visible(tmp_path, monkeypatch):
-    module = audit.GROUP_MODULES["G4"]
-    monkeypatch.setitem(sys.modules, module, types.ModuleType(module))
-
-    _, md_path = write_audit_table(tmp_path / "column_audit")
-
-    assert "_To be filled by the G4 owner" in md_path.read_text(encoding="utf-8")
