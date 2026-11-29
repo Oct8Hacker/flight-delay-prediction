@@ -22,6 +22,14 @@ from flightdelay.models.registry import MODEL_NAMES
 from flightdelay.test_run import run_test
 
 SHAP_ROWS = 20_000
+# Tree SHAP on a 200-tree, depth-16 forest is ~0.085 s per row (~30 min for 20k); the boosters
+# take seconds. 2,000 rows still rank the features reliably.
+SHAP_ROWS_BY_MODEL = {"random_forest": 2_000}
+
+
+def shap_rows(model: str) -> int:
+    """How many test flights the SHAP chart for ``model`` uses."""
+    return SHAP_ROWS_BY_MODEL.get(model, SHAP_ROWS)
 
 
 def make_analyses():
@@ -49,8 +57,8 @@ def make_analyses():
                 slices.append(slice_metrics(pred, by=by).assign(model=name, checkpoint=checkpoint))
         pd.concat(slices, ignore_index=True).to_csv(path, index=False)
 
-    def write_explanation(estimator, test, feature_cols, path):
-        sample = test[feature_cols].sample(min(SHAP_ROWS, len(test)), random_state=0)
+    def write_explanation(estimator, test, feature_cols, best_model, path):
+        sample = test[feature_cols].sample(min(shap_rows(best_model), len(test)), random_state=0)
         shap_summary(estimator, sample, path)
 
     def analyses(*, checkpoint, predictions, test, feature_cols, best_model, estimator, out_dir):
@@ -60,7 +68,7 @@ def make_analyses():
             (f"calibration_T{h}h.png", write_calibration_reports, (predictions, checkpoint, out_dir)),
             (f"slices_T{h}h.csv", write_slices, (predictions, test, checkpoint, out_dir / f"slices_T{h}h.csv")),
             (f"shap_{best_model}_T{h}h.png", write_explanation,
-             (estimator, test, feature_cols, out_dir / f"shap_{best_model}_T{h}h.png")),
+             (estimator, test, feature_cols, best_model, out_dir / f"shap_{best_model}_T{h}h.png")),
         ]
         for filename, write, args in artifacts:
             try:
