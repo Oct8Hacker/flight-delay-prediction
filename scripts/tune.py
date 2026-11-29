@@ -23,7 +23,7 @@ def main(argv=None):
         folds = benchmark.training_folds(model, frame, splits, cfg, seed=0)
         db = studies / f"{model}_T{checkpoint}h.db"
         study = optuna.create_study(direction="maximize", storage=storage_url(db),
-                                    sampler=optuna.samplers.TPESampler(seed=0))
+                                    sampler=optuna.samplers.TPESampler(seed=0, n_startup_trials=5))
 
         def objective(trial):
             params = SEARCH_SPACES[model](trial)

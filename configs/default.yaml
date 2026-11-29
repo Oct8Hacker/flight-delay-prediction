@@ -22,7 +22,9 @@ n_top_airports: 30
 
 # tuning / compute
 # Every fit (tuning, CV, test refit) trains on at most 200,000 week-stratified rows, as agreed
-# with the TA. Validation folds and the test period are always scored on every row.
+# with the TA. Tuning trials score the validation flights of the 5% tuning sample; the benchmark
+# CV scores every validation flight and the one-time test run scores every test flight.
+# Tuning: Optuna TPE, the first 5 of the 10 trials random (seeded), the rest guided.
 n_trials: 10
 tune_sample_frac: 0.05
 sample_only_models: ["majority", "hist_rate", "decision_tree", "random_forest", "logreg", "pca_logreg",
