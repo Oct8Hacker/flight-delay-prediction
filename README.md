@@ -63,10 +63,13 @@ Full table with standard deviations, Brier score and delay-minutes captured: `py
 | Historical late rate | 0.686 | 0.436 | 0.686 | 0.436 |
 | Majority | 0.500 | 0.277 | 0.500 | 0.277 |
 
-- **The CV choice held:** CatBoost, picked on validation before the test was opened, is best on ROC-AUC,
-  PR-AUC and Brier at both checkpoints, and the model ranking matches CV.
-- **No overfitting:** test ROC-AUC is within ~0.01 of CV for every model. PR-AUC is higher on test only because
-  more flights were late (the majority baseline rises from 0.209 to 0.277 as well).
+- **The validation winner stayed on top:** CatBoost, picked on validation before the test was opened, is best
+  on ROC-AUC, PR-AUC and Brier at both checkpoints. The rest of the ranking is broadly similar to CV, with small
+  swaps between close models (e.g. Logistic Regression and Decision Tree at T−1h).
+- **Test scores are close to CV:** test ROC-AUC is 0.002–0.012 above the CV mean for every learned model
+  (0.022 for the historical-rate baseline), so there is no sign of a drop on unseen data. PR-AUC is higher on test,
+  partly because more flights were late (the majority baseline rises from 0.209 to 0.277); these numbers do not
+  separate that from other differences between the periods.
 - **Delay minutes:** the 10% of flights CatBoost flags as riskiest hold 33% of all delay minutes at T−6h and
   45% at T−1h (10% for random flagging).
 - **What drives it (SHAP):** at T−6h, the carrier/airport/hour late rate (G2), the inbound slack (time from the
@@ -109,14 +112,20 @@ python scripts/run_cv.py --checkpoint 6 --all
 python scripts/run_analysis.py
 python scripts/run_leak_canary.py
 
-# 5. The one-time test run, then the results tables
-python scripts/run_test.py        # runs ONCE: writes reports/test/LOCK and refuses a second run
-python scripts/make_tables.py
+# 5. The one-time test run (already done), then the results tables
+python scripts/run_test.py        # was run ONCE from 7b75d1a; refuses to run again on this checkout
+python scripts/make_tables.py     # regenerates results_cv / results_test from the committed outputs
 ```
 
+This repository ships the completed test run: `reports/test/LOCK` (status `complete`), `test_metrics.csv` and
+the test analyses. `run_test.py` therefore refuses to run on a checkout, by design. To rebuild the tables, run
+only `make_tables.py`; it reads `cv_raw.csv`, `test_metrics.csv` and the LOCK and does not score the test period
+again.
+
 Settings that keep the run laptop-sized live in [`configs/default.yaml`](configs/default.yaml): every fit trains on
-at most **200,000** week-stratified rows, tuning uses a 5% sample with 10 Optuna trials (5 random, then TPE), and
-validation and test are always scored on every flight.
+at most **200,000** week-stratified rows, tuning uses a 5% sample with 10 Optuna trials (5 random, then TPE). Tuning trials
+score the validation flights inside that 5% sample; the final CV scores every validation flight and the test run
+every test flight.
 
 **Splitting training across machines.** `tune.py` and `run_cv.py` accept `--model` (repeatable), so each person
 can run a subset of models on the same commit and the same feature files (check their SHA-256). Put each person's
