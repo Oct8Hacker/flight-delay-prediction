@@ -1,6 +1,6 @@
 # Report sections: checkpoint rule, column audit, leak checks, G5 rotation features
 
-Author: Hrishabh Sharrma. Draft. Placeholders of the form [TBD: ...] mark numbers that depend on the real-data run.
+Author: Hrishabh Sharrma. Draft.
 
 ## 1. The checkpoint rule
 
@@ -83,7 +83,15 @@ The corruption check does not trust the builder. For each sampled target flight 
 
 The check also varies which rows exist in the cleaned flights table. A flight that has not departed by T_i may still be cancelled, and a cancellation is not known at T, so the check drops about half of the cleaned rows not yet departed by T_i and adds as many synthetic not-yet-departed copies, scheduled and departing after T_i; rows of the raw schedule, which is known in advance, are never varied. This closed a gap found in review: a builder that counted or chose rows in the cleaned table, such as departures scheduled in the next hour, leaked cancellations even though its as-of stamps looked correct, and it now fails the check.
 
-Because each checked target requires one full rebuild, the check runs on a sample: a fixed number of random targets plus, always, a stratified set of awkward cases that a random sample could miss. These are flights with a missing tail, the first leg of an aircraft's local day, departures between 00:00 and 03:59 local time, and flights on daylight-saving transition days. The end-to-end version (test_end_to_end_leak) runs the check on the combined G1 to G5 table at all five checkpoints, in three passes: corrupted cleaned flights (rows varied as well as values), corrupted raw schedule (values only, rows fixed because they are known in advance), and corrupted weather. On the real data it runs on a subset of [TBD: number of days of events, number of targets].
+Because each checked target requires one full rebuild, the check runs on a sample: a fixed number of random targets plus, always, a stratified set of awkward cases that a random sample could miss. These are flights with a missing tail, the first leg of an aircraft's local day, departures between 00:00 and 03:59 local time, and flights on daylight-saving transition days. The end-to-end version (test_end_to_end_leak) runs the check on the combined G1 to G5 table at all five checkpoints, in three passes: corrupted cleaned flights (rows varied as well as values), corrupted raw schedule (values only, rows fixed because they are known in advance), and corrupted weather. The real-data checks ran at all five checkpoints. Event windows below are UTC, with the end date excluded. Eligible targets are the flights available for the check. The as-of check covered every eligible target, and each corruption rebuild tested one sampled target against one corrupted input source.
+
+| Case | Event window | Eligible targets per checkpoint | Completed corruption rebuilds |
+|---|---|---:|---:|
+| January smoke | Jan 8 to Jan 22, 2024 | 2,112 departures on Jan 20 UTC from ATL, ORD, and DEN | 684 |
+| March DST | Mar 4 to Mar 12, 2024 | 2,479 departures on Mar 10 local time from ATL, ORD, and DEN | 744 |
+| April G2 full history | 90 completed UTC days for each cutoff, Jan 15 to Apr 14 or Jan 16 to Apr 15, 2024 | 13,170 departures on Apr 15 UTC from the top 30 origins | 20 |
+
+The January and March checks covered the combined G1–G5 table and separately corrupted cleaned flights, raw schedule, and weather. The March total includes 12 supplemental rebuilds that completed coverage of all four early-morning flights at every checkpoint and for each input source. April used cutoff days Apr 14 and Apr 15 and tested G2 against its full history. Each focused rebuild corrupted cleaned-flight events, using an event extract from Jan 15 through Apr 16 UTC that included departures after the sampled checkpoints. The April check also matched 263,400 saved rates against direct counts and 263,400 as-of stamps against the latest eligible network departure. All three cases passed.
 
 ### 3.3 Why both, and what cannot be checked
 
@@ -93,7 +101,7 @@ Some outcomes cannot be checked against T at all. BTS gives no timestamp for a c
 
 ### 3.4 Evidence: deliberate breakages are caught
 
-For each check we wrote leaky builders on purpose and confirmed that the check rejects them, while the honest version of the same builder passes on the same data. All of these tests run in CI on synthetic flights, which include a DST day, a 2400 departure, missing tails and diverted legs. The current suite passes ([TBD: final test count]).
+For each check we wrote leaky builders on purpose and confirmed that the check rejects them, while the honest version of the same builder passes on the same data. All of these tests run in CI on synthetic flights, which include a DST day, a 2400 departure, missing tails and diverted legs. GitHub CI ran `pytest -q` on the merged dataset baseline (`dc866571dc4fd0cd97055f4dbc430a23fcfe168a`) and reported 366 passed and 1 skipped.
 
 | Deliberate breakage | Caught by | Test |
 |---|---|---|
@@ -109,7 +117,14 @@ For each check we wrote leaky builders on purpose and confirmed that the check r
 | Feature with no audit row | dataset build refuses it | test_unaudited_feature_is_refused |
 | Feature whose audit type is outcome-like | dataset build refuses it | test_outcome_like_feature_is_refused |
 
-The leakage canary in the extra analysis gives the same evidence in terms of model scores. It adds the previous leg's arrival delay without the ≤ T check and reports the resulting inflated score. [TBD: canary vs clean PR-AUC at 6 h and 1 h.]
+The development-only leakage canary tested the effect of adding one feature to the clean baseline. The added feature used the previous leg's arrival delay without the ≤ T check. Both variants used the same training and validation rows, labels, LightGBM settings, and seeds. The holdout was untouched.
+
+The table reports PR-AUC and the paired difference (canary minus clean) as mean ± sample standard deviation across 12 fold–seed pairs per checkpoint. Future-arrival coverage counts validation rows where the added feature used an arrival after T. Each row is counted once across the four folds.
+
+| Hours before departure | Validation rows using a future arrival | Clean PR-AUC | Canary PR-AUC | Paired PR-AUC gain |
+|---:|---:|---:|---:|---:|
+| 6 | 1,120,791 / 1,437,540 (77.97%) | 0.534915 ± 0.042330 | 0.764878 ± 0.030559 | +0.229963 ± 0.012816 |
+| 1 | 426,876 / 1,437,540 (29.69%) | 0.728231 ± 0.036411 | 0.772154 ± 0.031243 | +0.043922 ± 0.005265 |
 
 ## 4. G5 rotation features
 
