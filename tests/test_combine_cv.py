@@ -52,7 +52,7 @@ def test_combines_every_handoff(tmp_path, cfg):
 
 @pytest.mark.parametrize("problem", ["missing_model", "missing_run", "duplicate_model", "missing_settings",
                                      "unknown_settings", "extra_seed", "extra_fold", "extra_checkpoint",
-                                     "settings_in_other_handoff"])
+                                     "settings_in_other_handoff", "fractional_seed", "fractional_fold"])
 def test_refuses_incomplete_or_conflicting_handoffs(tmp_path, cfg, problem):
     a = _handoff(tmp_path, "om", ["majority", "xgboost"], cfg)
     if problem == "missing_model":
@@ -69,12 +69,13 @@ def test_refuses_incomplete_or_conflicting_handoffs(tmp_path, cfg, problem):
         b = _handoff(tmp_path, "aryan", ["logreg"], cfg)
         (b / "tuned" / "logreg_T3h.json").write_text("{}")
         handoffs = [a, b]
-    elif problem in ("extra_seed", "extra_fold", "extra_checkpoint"):
+    elif problem in ("extra_seed", "extra_fold", "extra_checkpoint", "fractional_seed", "fractional_fold"):
         b = _handoff(tmp_path, "aryan", ["logreg"], cfg)
         cv = pd.read_csv(b / "cv_raw.csv")
         extra = cv.iloc[[0]].assign(pr_auc=1.0)  # a bogus "best" run outside the protocol
         column, value = {"extra_seed": ("seed", 99), "extra_fold": ("fold", 9),
-                         "extra_checkpoint": ("checkpoint", 3)}[problem]
+                         "extra_checkpoint": ("checkpoint", 3), "fractional_seed": ("seed", 0.5),
+                         "fractional_fold": ("fold", 0.5)}[problem]
         pd.concat([cv, extra.assign(**{column: value})]).to_csv(b / "cv_raw.csv", index=False)
         handoffs = [a, b]
     else:  # a settings file handed in by someone who did not run that model

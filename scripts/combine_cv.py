@@ -73,6 +73,11 @@ def combine(handoffs: Sequence[Path], cfg: Config, *, models: Sequence[str] = MO
             settings[key] = path
         frames.append(cv)
     cv = pd.concat(frames, ignore_index=True)
+    for column in ("fold", "seed"):  # 0.5 must not be truncated into a valid 0
+        values = pd.to_numeric(cv[column], errors="coerce")
+        if values.isna().any() or (values % 1 != 0).any():
+            raise ValueError(f"non-integer {column} values: {sorted(set(cv[column][values.isna() | (values % 1 != 0)]))}")
+        cv[column] = values.astype(int)
 
     duplicated = cv[cv.duplicated(KEYS, keep=False)]
     if len(duplicated):
