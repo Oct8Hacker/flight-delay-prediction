@@ -47,13 +47,47 @@ def test_bts_section_covers_every_column_read():
     assert len(read) == 15
 
 
-def test_bts_read_list_matches_reader_when_available():
-    bts = pytest.importorskip("flightdelay.data.bts")  # lands with the BTS download PR
+def test_bts_read_list_matches_reader():
+    from flightdelay.data import bts
+
     assert tuple(bts.BTS_COLUMNS) == BTS_READ_COLUMNS
+
+
+def test_reader_columns_and_audit_rows_must_match():
+    rows = audit.as_rows([("A", "BTS", "known-in-advance", "why"), ("B", "BTS", "known-in-advance", "why")])
+    assert [r.column for r in audit._in_reader_order(rows, ("B", "A"))] == ["B", "A"]
+    with pytest.raises(ValueError, match="no audit row.*C"):
+        audit._in_reader_order(rows, ("A", "B", "C"))
+    with pytest.raises(ValueError, match="not read.*B"):
+        audit._in_reader_order(rows, ("A",))
 
 
 def test_cleaned_section_matches_flights_schema():
     assert _section("Cleaned flights")["column"].tolist() == list(FLIGHTS_SCHEMA)
+
+
+def test_diversion_section_matches_reader_fields():
+    from flightdelay.data import bts
+
+    assert _section("BTS raw (diversion, schedule only)")["column"].tolist() == list(bts._DIVERSION_DTYPES)
+
+
+def test_schedule_section_matches_raw_schedule_columns():
+    from flightdelay.clean import clean_bts_with_schedule
+    from flightdelay.config import load_config
+
+    raw = pd.DataFrame([{
+        "FlightDate": "2024-01-15", "Reporting_Airline": "G4", "Tail_Number": "323NV",
+        "Flight_Number_Reporting_Airline": "42", "Origin": "LAS", "Dest": "PHX",
+        "CRSDepTime": "1010", "DepTime": None, "DepDelay": None, "CRSArrTime": "1120",
+        "ArrDelay": None, "CRSElapsedTime": 70.0, "Cancelled": 1.0, "Diverted": 0.0, "Distance": 255.0,
+    }])
+    airports = pd.DataFrame({"iata": ["LAS", "PHX"], "tz": ["America/Los_Angeles", "America/Phoenix"]})
+    _, schedule, _ = clean_bts_with_schedule(raw, airports, load_config())
+    section = _section("Raw schedule").set_index("column")
+    assert section.index.tolist() == schedule.columns.tolist()
+    for col in ["actual_dep_utc", "actual_arr_utc", "cancelled", "diverted"]:
+        assert section.at[col, "audit_type"] == "outcome-like", col
 
 
 def test_weather_section_matches_weather_schema():
@@ -150,3 +184,45 @@ def test_write_audit_table_includes_weather_rows(tmp_path):
     assert len(g4) == 12
     assert set(g4["audit_type"]) == {"observed-by-T"}
     assert all(f"`{column}`" in md for column in g4["column"])
+
+
+# ---------------------------------------------------------------- committed tables are current
+
+
+_REGEN = "run `python -m flightdelay.audit` and commit reports/tables/column_audit.{csv,md}"
+
+
+def _md_sections(text: str) -> dict[str, str]:
+    """``{"": header, title: body}`` from the markdown table, split on ``## `` headings."""
+    head, *parts = text.split("\n## ")
+    return {"": head, **{p.split("\n", 1)[0]: p for p in parts}}
+
+
+def _generatable_sections() -> list[str]:
+    """Sections this branch can generate: the static ones, and each group whose builder module
+    exists here. A group without its module is skipped, so a table generated on a branch that
+    has that builder does not fail here."""
+    import importlib.util
+
+    missing = {audit.GROUP_SECTIONS[g] for g, m in audit.GROUP_MODULES.items()
+               if importlib.util.find_spec(m) is None}
+    return [t for t in audit.sections() if t not in missing]
+
+
+def test_committed_audit_tables_are_current():
+    stem = audit.DEFAULT_OUT
+    committed_csv = pd.read_csv(stem.with_suffix(".csv"), dtype=str, keep_default_na=False)
+    committed_md = _md_sections(stem.with_suffix(".md").read_text(encoding="utf-8"))
+    fresh_csv = audit_frame().astype(str)
+    fresh_md = _md_sections(audit.to_markdown())
+
+    unknown = set(committed_md) - set(fresh_md)
+    assert not unknown, f"column_audit.md has sections the audit no longer has {sorted(unknown)}: {_REGEN}"
+    assert committed_md[""] == fresh_md[""], f"column_audit.md header is out of date: {_REGEN}"
+    stale = []
+    for title in _generatable_sections():
+        old = committed_csv.loc[committed_csv["section"] == title].reset_index(drop=True)
+        new = fresh_csv.loc[fresh_csv["section"] == title].reset_index(drop=True)
+        if not old.equals(new) or committed_md.get(title) != fresh_md[title]:
+            stale.append(title)
+    assert not stale, f"reports/tables/column_audit is out of date in {stale}: {_REGEN}"
