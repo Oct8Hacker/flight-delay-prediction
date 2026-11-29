@@ -1,0 +1,5 @@
+{
+  "max_depth": 9,
+  "min_samples_leaf": 25,
+  "ccp_alpha": 3.5661505116186165e-05
+}
