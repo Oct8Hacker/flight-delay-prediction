@@ -140,3 +140,13 @@ def test_write_audit_table(tmp_path, monkeypatch, missing_group):
     else:
         assert len(placeholders) == 1
         assert placeholders[0].startswith(f"_To be filled by the {missing_group} owner:")
+
+
+def test_write_audit_table_includes_weather_rows(tmp_path):
+    csv_path, md_path = write_audit_table(tmp_path / "column_audit")
+    df = pd.read_csv(csv_path)
+    md = md_path.read_text(encoding="utf-8")
+    g4 = df.loc[df["section"].eq(audit.GROUP_SECTIONS["G4"])]
+    assert len(g4) == 12
+    assert set(g4["audit_type"]) == {"observed-by-T"}
+    assert all(f"`{column}`" in md for column in g4["column"])
