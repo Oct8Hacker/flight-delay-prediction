@@ -1,6 +1,6 @@
 """Dataset build: wires G1-G5 together, enforces the contract, the leak checks and the audit.
 
-G1, G2, G3 and G5 use the real builders. G4 uses a stand-in until PR #18 merges.
+All five groups use the real builders.
 """
 from dataclasses import replace
 
@@ -10,7 +10,7 @@ import pytest
 
 from flightdelay.audit import outcome_like, unaudited
 from flightdelay.config import load_config
-from flightdelay.features import build, congestion, history
+from flightdelay.features import build, congestion, history, weather as g4_weather
 from flightdelay.features import schedule as g1_schedule
 from flightdelay.features.build import (
     CAT_COLS,
@@ -31,7 +31,6 @@ from flightdelay.features.leak import (
     assert_no_future_dependence,
 )
 from flightdelay.split import make_splits
-from tests.fixtures.stub_builders import build_g4_weather, install_g4_stub
 from tests.fixtures.synthetic import (
     _AIRPORTS,
     make_synthetic_flights,
@@ -56,11 +55,6 @@ def weather(flights):
     return make_synthetic_weather(flights)
 
 
-@pytest.fixture
-def g4_stub(monkeypatch):
-    install_g4_stub(monkeypatch)
-
-
 def _build(flights, weather, cfg, h=1, **kw):
     kw.setdefault("tz", _AIRPORTS)
     kw.setdefault("target_airports", TARGET_AIRPORTS)
@@ -70,7 +64,7 @@ def _build(flights, weather, cfg, h=1, **kw):
 # ---------------------------------------------------------------- the feature table
 
 
-def test_table_layout(g4_stub, flights, weather, cfg):
+def test_table_layout(flights, weather, cfg):
     df = _build(flights, weather, cfg)
     assert df.columns[: len(META_COLS)].tolist() == META_COLS
     feats = df.columns[len(META_COLS):]
@@ -81,14 +75,14 @@ def test_table_layout(g4_stub, flights, weather, cfg):
     assert df.index.equals(pd.RangeIndex(len(df)))
 
 
-def test_targets_are_flights_from_target_airports(g4_stub, flights, weather, cfg):
+def test_targets_are_flights_from_target_airports(flights, weather, cfg):
     df = _build(flights, weather, cfg)
     expected = flights.loc[flights["origin"].isin(TARGET_AIRPORTS), "flight_id"]
     assert df["flight_id"].tolist() == expected.tolist()
     assert set(df["origin"]) == set(TARGET_AIRPORTS)
 
 
-def test_default_target_airports_come_from_config_file(g4_stub, flights, weather, cfg, tmp_path, monkeypatch):
+def test_default_target_airports_come_from_config_file(flights, weather, cfg, tmp_path, monkeypatch):
     # the cleaning stage names the list after n_top_airports, next to the default config
     monkeypatch.setattr(build, "DEFAULT_CONFIG", tmp_path / "default.yaml")
     (tmp_path / "airports_top7.txt").write_text("ORD\n", encoding="utf-8")
@@ -99,7 +93,7 @@ def test_default_target_airports_come_from_config_file(g4_stub, flights, weather
     assert set(df["origin"]) == {"ORD"}
 
 
-def test_T_is_checkpoint_hours_before_departure(g4_stub, flights, weather, cfg, monkeypatch):
+def test_T_is_checkpoint_hours_before_departure(flights, weather, cfg, monkeypatch):
     seen = {}
     real = history.build_g2_history
 
@@ -119,35 +113,36 @@ def test_T_is_checkpoint_hours_before_departure(g4_stub, flights, weather, cfg, 
     assert seen["delta"] == [pd.Timedelta(minutes=30)]
 
 
-def test_cat_cols_are_categorical(g4_stub, flights, weather, cfg):
+def test_cat_cols_are_categorical(flights, weather, cfg):
     df = _build(flights, weather, cfg)
     assert CAT_COLS == ["g1_carrier", "g1_origin", "g1_dest"]
     for c in CAT_COLS:
         assert isinstance(df[c].dtype, pd.CategoricalDtype), c
 
 
-def test_feature_groups_by_prefix(g4_stub, flights, weather, cfg):
+def test_feature_groups_by_prefix(flights, weather, cfg):
     df = _build(flights, weather, cfg)
     groups = feature_groups(df)
     assert list(groups) == ["G1", "G2", "G3", "G4", "G5"]
     assert all(groups.values())
     assert len(groups["G3"]) == 5
+    assert len(groups["G4"]) == 12
     assert groups["G5"][0] == "g5_has_prev_leg"
     assert sum(len(v) for v in groups.values()) == len(df.columns) - len(META_COLS)
 
 
-def test_meta_not_in_features(g4_stub, flights, weather, cfg):
+def test_meta_not_in_features(flights, weather, cfg):
     df = _build(flights, weather, cfg)
     feats = {c for cols in feature_groups(df).values() for c in cols}
     assert not feats & set(META_COLS)
 
 
-def test_every_feature_is_audited(g4_stub, flights, weather, cfg):
+def test_every_feature_is_audited(flights, weather, cfg):
     df = _build(flights, weather, cfg)
     assert unaudited([c for cols in feature_groups(df).values() for c in cols]) == []
 
 
-def test_no_outcome_like_in_features(g4_stub, flights, weather, cfg):
+def test_no_outcome_like_in_features(flights, weather, cfg):
     df = _build(flights, weather, cfg)
     assert outcome_like([c for cols in feature_groups(df).values() for c in cols]) == []
 
@@ -155,7 +150,7 @@ def test_no_outcome_like_in_features(g4_stub, flights, weather, cfg):
 # ---------------------------------------------------------------- refusing bad builders
 
 
-def test_g1_receives_the_time_zones(g4_stub, flights, weather, cfg, monkeypatch):
+def test_g1_receives_the_time_zones(flights, weather, cfg, monkeypatch):
     seen = {}
     real = g1_schedule.build_g1_schedule
 
@@ -171,7 +166,7 @@ def test_g1_receives_the_time_zones(g4_stub, flights, weather, cfg, monkeypatch)
     assert ord_row["g1_hour_local"] == ord_row["sched_dep_utc"].tz_convert("America/Chicago").hour
 
 
-def test_missing_builder_names_group_and_module(g4_stub, flights, weather, cfg, monkeypatch):
+def test_missing_builder_names_group_and_module(flights, weather, cfg, monkeypatch):
     # G1 is merged, so make its module unimportable (a None entry makes import raise
     # ModuleNotFoundError for that name, as for a module that was never written)
     monkeypatch.setitem(__import__("sys").modules, "flightdelay.features.schedule", None)
@@ -179,7 +174,7 @@ def test_missing_builder_names_group_and_module(g4_stub, flights, weather, cfg, 
         _build(flights, weather, cfg)
 
 
-def test_misaligned_output_is_refused(g4_stub, flights, weather, cfg, monkeypatch):
+def test_misaligned_output_is_refused(flights, weather, cfg, monkeypatch):
     real = congestion.build_g3_congestion
 
     def shifted(*args, **kwargs):
@@ -192,7 +187,7 @@ def test_misaligned_output_is_refused(g4_stub, flights, weather, cfg, monkeypatc
         _build(flights, weather, cfg)
 
 
-def test_wrong_prefix_is_refused(g4_stub, flights, weather, cfg, monkeypatch):
+def test_wrong_prefix_is_refused(flights, weather, cfg, monkeypatch):
     real = congestion.build_g3_congestion
 
     def renamed(*args, **kwargs):
@@ -204,7 +199,7 @@ def test_wrong_prefix_is_refused(g4_stub, flights, weather, cfg, monkeypatch):
         _build(flights, weather, cfg)
 
 
-def test_missing_asof_stamps_are_refused(g4_stub, flights, weather, cfg, monkeypatch):
+def test_missing_asof_stamps_are_refused(flights, weather, cfg, monkeypatch):
     """A builder that drops one of its stamps is refused, not trusted."""
     real = history.build_g2_history
 
@@ -217,15 +212,17 @@ def test_missing_asof_stamps_are_refused(g4_stub, flights, weather, cfg, monkeyp
 
 
 def test_leaky_builder_is_refused(flights, weather, cfg, monkeypatch):
-    def peek(targets, weather_, T, max_age_h=3):  # stamps honestly, but reads the future
-        return build_g4_weather(targets, weather_, T + pd.Timedelta(hours=2), max_age_h)
+    real = g4_weather.build_g4_weather
 
-    install_g4_stub(monkeypatch, builder=peek)
+    def peek(targets, weather_, T, max_age_h=3):  # stamps honestly, but reads the future
+        return real(targets, weather_, T + pd.Timedelta(hours=2), max_age_h)
+
+    monkeypatch.setattr(g4_weather, "build_g4_weather", peek)
     with pytest.raises(LeakError, match=r"(?s)G4.*as-of after T"):
         _build(flights, weather, cfg)
 
 
-def test_unaudited_feature_is_refused(g4_stub, flights, weather, cfg, monkeypatch):
+def test_unaudited_feature_is_refused(flights, weather, cfg, monkeypatch):
     real = congestion.build_g3_congestion
 
     def extra(targets, flights_, T, **kwargs):
@@ -239,7 +236,7 @@ def test_unaudited_feature_is_refused(g4_stub, flights, weather, cfg, monkeypatc
         _build(flights, weather, cfg)
 
 
-def test_outcome_like_feature_is_refused(g4_stub, flights, weather, cfg, monkeypatch):
+def test_outcome_like_feature_is_refused(flights, weather, cfg, monkeypatch):
     rows = [
         (column, source, "outcome-like" if column == "g3_deps_last3h" else kind, justification)
         for column, source, kind, justification in congestion.G3_AUDIT_ROWS
@@ -262,7 +259,7 @@ def test_checkpoints_cover_config():
 
 
 @pytest.mark.parametrize("hours", CHECKPOINTS)
-def test_end_to_end_leak(g4_stub, flights, weather, cfg, hours):
+def test_end_to_end_leak(flights, weather, cfg, hours):
     """The key leak test: scramble everything after each target's T, rebuild all groups, and
     require every feature to stay the same. It runs once per input, the others kept clean:
     the cleaned flights (whose rows after T are also dropped and added, because a flight not
@@ -294,7 +291,7 @@ def test_end_to_end_leak(g4_stub, flights, weather, cfg, hours):
 
 
 @pytest.mark.parametrize("hours", [6, 1])
-def test_end_to_end_leak_fails_without_the_raw_schedule(g4_stub, flights, weather, cfg, hours):
+def test_end_to_end_leak_fails_without_the_raw_schedule(flights, weather, cfg, hours):
     """Without a schedule, G3 and G5 fall back to the cleaned flights, which uses which of its
     rows exist after T. The build is meant to fail the leak check that way (tests only)."""
     targets = flights.loc[flights["origin"].isin(TARGET_AIRPORTS)]
@@ -346,7 +343,7 @@ def _by_flight_num(df, flights, num):
     return df.set_index("flight_id").loc[fid]
 
 
-def test_raw_schedule_reaches_congestion_and_rotation(g4_stub, raw_case, cfg):
+def test_raw_schedule_reaches_congestion_and_rotation(raw_case, cfg):
     flights, schedule, weather = raw_case
     df = _build(flights, weather, cfg, schedule=schedule)
 
@@ -374,7 +371,7 @@ def test_features_path(cfg, h, name):
     assert features_path(cfg, h).parent == cfg.paths["processed"]
 
 
-def test_write_features_round_trip(g4_stub, flights, weather, cfg, tmp_path):
+def test_write_features_round_trip(flights, weather, cfg, tmp_path):
     local = replace(cfg, paths={**cfg.paths, "processed": tmp_path})
     df = _build(flights, weather, local)
     path = write_features(df, local, 1)
@@ -410,7 +407,7 @@ def _run_features_stage(raw_case, cfg, tmp_path, monkeypatch, *, write_schedule=
     return processed, reports
 
 
-def test_features_stage_writes_tables_and_audit(g4_stub, raw_case, cfg, tmp_path, monkeypatch):
+def test_features_stage_writes_tables_and_audit(raw_case, cfg, tmp_path, monkeypatch):
     processed, reports = _run_features_stage(raw_case, cfg, tmp_path, monkeypatch)
     flights = raw_case[0]
     for name in ["features_T6h.parquet", "features_T1h.parquet"]:
@@ -425,7 +422,7 @@ def test_features_stage_writes_tables_and_audit(g4_stub, raw_case, cfg, tmp_path
     assert (reports / "tables" / "column_audit.md").is_file()
 
 
-def test_features_stage_fails_without_the_raw_schedule(g4_stub, raw_case, cfg, tmp_path, monkeypatch):
+def test_features_stage_fails_without_the_raw_schedule(raw_case, cfg, tmp_path, monkeypatch):
     with pytest.raises(FileNotFoundError, match="schedule.parquet"):
         _run_features_stage(raw_case, cfg, tmp_path, monkeypatch, write_schedule=False)
     assert not (tmp_path / "processed").exists()
