@@ -44,7 +44,7 @@ def test_random_forest(features):
         pytest.param("adaboost", AdaBoostClassifier,
                      {"n_estimators": 100, "learning_rate": 0.2}, id="adaboost"),
         pytest.param("sklearn_gb", GradientBoostingClassifier,
-                     {"n_estimators": 150, "learning_rate": 0.2, "max_depth": 2}, id="sklearn_gb"),
+                     {"n_estimators": 100, "learning_rate": 0.2, "max_depth": 2}, id="sklearn_gb"),
     ],
 )
 def test_sklearn_boosting_uses_tuned_parameters_and_congestion(features, name, estimator_type, tuned_params):
@@ -91,8 +91,7 @@ def test_xgboost_uses_congestion_and_training_airport_categories(native_category
 
     from flightdelay.models.spaces import SEARCH_SPACES
 
-    tuned = {"n_estimators": 100, "learning_rate": 0.1, "max_depth": 4,
-             "subsample": 0.8, "colsample_bytree": 0.9}
+    tuned = {"n_estimators": 100, "learning_rate": 0.1, "max_depth": 4}
     params = SEARCH_SPACES["xgboost"](FixedTrial(tuned))
     model = build_model("xgboost", params, seed=17)
     training, late, future = native_category_examples
@@ -107,6 +106,7 @@ def test_xgboost_uses_congestion_and_training_airport_categories(native_category
 
     classifier = model["model"]
     assert {key: classifier.get_params()[key] for key in tuned} == tuned
+    assert (classifier.subsample, classifier.colsample_bytree) == (0.8, 0.8)  # fixed, not tuned
     assert classifier.random_state == 17
     booster = classifier.get_booster()
     assert booster.feature_types[booster.feature_names.index("g1_origin")] == "c"
@@ -119,8 +119,7 @@ def test_lightgbm_uses_congestion_and_training_airport_categories(native_categor
 
     from flightdelay.models.spaces import SEARCH_SPACES
 
-    tuned = {"n_estimators": 150, "learning_rate": 0.08, "num_leaves": 23,
-             "min_child_samples": 25, "colsample_bytree": 0.9}
+    tuned = {"n_estimators": 200, "learning_rate": 0.08, "num_leaves": 23}
     params = SEARCH_SPACES["lightgbm"](FixedTrial(tuned))
     model = build_model("lightgbm", {**params, "n_jobs": 1}, seed=17)
     training, late, future = native_category_examples
@@ -128,6 +127,7 @@ def test_lightgbm_uses_congestion_and_training_airport_categories(native_categor
 
     classifier = model["model"]
     assert {key: classifier.get_params()[key] for key in tuned} == tuned
+    assert (classifier.min_child_samples, classifier.colsample_bytree) == (50, 0.8)  # fixed
     assert classifier.random_state == 17
     assert classifier.booster_.dump_model()["pandas_categorical"] == [["ORD", "ATL"]]
     np.testing.assert_array_equal(model.predict(future), [0, 1, 1, 1])
@@ -139,7 +139,7 @@ def test_catboost_uses_congestion_with_unseen_and_missing_airports(native_catego
 
     from flightdelay.models.spaces import SEARCH_SPACES
 
-    tuned = {"iterations": 150, "learning_rate": 0.1, "depth": 5, "l2_leaf_reg": 2.0}
+    tuned = {"iterations": 200, "learning_rate": 0.1, "depth": 5}
     params = SEARCH_SPACES["catboost"](FixedTrial(tuned))
     model = build_model("catboost", {**params, "thread_count": 1}, seed=17)
     training, late, future = native_category_examples
@@ -198,7 +198,7 @@ def test_all_pca_search_candidates_fit_narrow_training_fold(features):
                 return choices[0]
             return super().suggest_categorical(name, choices)
 
-    probe = EnumerateComponents({"C": 1.0, "class_weight": None})
+    probe = EnumerateComponents({"C": 1.0})
     params = SEARCH_SPACES["pca_logreg"](probe)
     for target in probe.candidates:
         model = build_model("pca_logreg", {**params, "n_components": target}, 0)

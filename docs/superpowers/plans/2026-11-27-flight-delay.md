@@ -18,8 +18,8 @@
 - Targets: flights whose origin is in the top 30 airports by departures in **dev data** (not test). Features use the full network.
 - All timestamps are tz-aware UTC. A feature may only read an event whose event time is ≤ T. Fitted transforms are fitted on training rows only.
 - Test is run once: `scripts/run_test.py` writes `reports/test/LOCK` and refuses to run again without `--force`.
-- Tuning: Optuna TPE, objective = mean validation PR-AUC over the 4 folds (seed 0), `n_trials: 25` per model per checkpoint, on a time-stratified sample of `tune_sample_frac: 0.15`.
-  `adaboost` and `sklearn_gb` always train on a time-stratified sample of `sample_only_rows: 1_000_000` training rows.
+- Tuning: Optuna TPE (seeded; the first 5 trials are random, the rest guided), objective = mean validation PR-AUC over the 4 folds (seed 0), `n_trials: 10` per model per checkpoint, on a time-stratified sample of `tune_sample_frac: 0.05`.
+  Every model (`sample_only_models`) trains on at most `sample_only_rows: 200_000` time-stratified training rows per fit (agreed with the TA). Tuning trials score the 5% sample's validation flights; the benchmark CV scores every validation flight and the test run every test flight.
 - Code is written by AI agents, but every module has a docstring explaining *why* its leak-safety rule exists (for the viva).
 
 ## Review Focus
@@ -136,7 +136,7 @@ docs/brief/  docs/superpowers/{specs,plans}/  data/ (git-ignored) data/MANIFEST.
 **Interfaces — Produces:** `MODEL_NAMES = ["majority","hist_rate","decision_tree","random_forest","logreg","pca_logreg","adaboost","sklearn_gb","xgboost","lightgbm","catboost"]`. `build_model(name, params: dict, seed: int) -> sklearn estimator`.
 - Each is a Pipeline. Linear/PCA models use median-impute + missing-indicator + StandardScaler + OneHot(min_frequency=100) for `CAT_COLS`. Trees use ordinal encoding. CatBoost uses native cat features. LightGBM/XGB use native categorical.
 - `hist_rate` = a `predict_proba` that returns `g2_rate_carrier_origin_hour`.
-`SEARCH_SPACES: dict[str, Callable[[optuna.Trial], dict]]`. DT: `max_depth 3–20, min_samples_leaf 50–5000 log, ccp_alpha 0–1e-3, class_weight {None, balanced}`. Others: standard ranges, with `pca_logreg` `n_components ∈ {5,10,20,40,80, 0.95 var}`.
+`SEARCH_SPACES: dict[str, Callable[[optuna.Trial], dict]]`, kept small for 10 trials on 200k rows: each model tunes its 2–3 most important settings and fixes the rest. DT: `max_depth 3–12, min_samples_leaf 20–1000 log, ccp_alpha 0–1e-3`. RF: `n_estimators 100–200, max_depth 6–16, min_samples_leaf 10–500 log` (`max_features=sqrt`). LR: `C 0.01–10 log`; `pca_logreg` adds `n_components ∈ {0.80, 0.90, 0.95}`. Boosters: tree count (≤300), learning rate (0.05–0.2) and depth/leaves. `class_weight` is not tuned (it would distort the probabilities Brier and calibration read).
 `score(y, p, delay_min) -> dict` with keys `roc_auc, pr_auc, brier, dmc_at_10` (delay-minutes captured in the top 10% of p: Σ max(delay,0) over the top-10% flights / Σ max(delay,0) over all flights).
 `run_cv(name, df, splits, params, seeds, feature_cols) -> DataFrame[model, checkpoint, fold, seed, roc_auc, pr_auc, brier, dmc_at_10, fit_seconds]`.
 - [ ] Tests: `test_every_model_fits_tiny` (all 11 fit and predict probabilities in [0,1] on 2k synthetic rows). `test_majority_pr_auc_equals_prevalence`. `test_dmc_perfect_ranking_is_max` and `test_dmc_random_approx_k`. `test_pipeline_fits_scaler_on_train_only` (val-only extreme values don't change the scaler mean).
