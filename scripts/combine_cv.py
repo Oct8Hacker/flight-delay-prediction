@@ -9,8 +9,10 @@ files (anywhere inside the folder). Writes ``configs/tuned/*.json`` and
 Everything is checked before anything is written, so a bad handoff never leaves a half-combined
 benchmark behind:
 * every registered model x checkpoint comes from exactly one handoff (no one ran a model twice);
-* it has every fold x seed (no run is missing, none is duplicated);
-* it has exactly one settings file, and no settings file is left over without CV rows.
+* the CV rows are exactly the configured checkpoint x model x fold x seed grid: nothing missing,
+  duplicated or extra (an extra run could change which model counts as best);
+* each handoff's settings files match its own CV rows, so the test refit uses the settings that
+  were scored in CV, not a stale file from someone else.
 """
 from __future__ import annotations
 
@@ -56,8 +58,12 @@ def combine(handoffs: Sequence[Path], cfg: Config, *, models: Sequence[str] = MO
     frames, settings, owner = [], {}, {}
     for folder in map(Path, handoffs):
         cv, found = _read_handoff(folder)
-        for m, h in cv[["model", "checkpoint"]].drop_duplicates().itertuples(index=False):
-            key = (m, _h(h))
+        ran = {(m, _h(h)) for m, h in cv[["model", "checkpoint"]].drop_duplicates().itertuples(index=False)}
+        if set(found) != ran:
+            raise ValueError(f"{folder.name}: settings files {sorted(found)} do not match its CV runs "
+                             f"{sorted(ran)}")
+        for key in sorted(ran):
+            m = key[0]
             if key in owner:
                 raise ValueError(f"{m} T-{key[1]}h is in both {owner[key]} and {folder.name}")
             owner[key] = folder.name
@@ -75,6 +81,11 @@ def combine(handoffs: Sequence[Path], cfg: Config, *, models: Sequence[str] = MO
     if unknown:
         raise ValueError(f"CV rows for unregistered models: {unknown}")
     check_cv_coverage(cv, models, cfg.checkpoint_hours, len(cfg.val_months), cfg.seeds)
+    grid = {(_h(h), m, f, s) for h in cfg.checkpoint_hours for m in models
+            for f in range(len(cfg.val_months)) for s in cfg.seeds}
+    have = {(_h(h), m, int(f), int(s)) for h, m, f, s in cv[KEYS].itertuples(index=False)}
+    if have != grid:
+        raise ValueError(f"CV runs outside the configured grid: {sorted(have - grid)[:10]}")
 
     wanted = {(m, _h(h)) for m in models for h in cfg.checkpoint_hours}
     if set(settings) != wanted:
