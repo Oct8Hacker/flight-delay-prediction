@@ -141,6 +141,13 @@ nothing unless every check passes.
 The development analyses write fold-and-seed scores, mean and standard deviation tables,
 and ROC-AUC and PR-AUC figures to `reports/analysis/`. The feature ladder fixes model settings
 within each benchmark checkpoint as it adds G1 through G5 for every applicable model.
+
+Download the archive for the 12h, 3h and 30-minute checkpoints and verify it against
+the SHA-256 on the release page. [Lead-time feature tables](https://github.com/Oct8Hacker/flight-delay-prediction/releases/tag/lead-time-features-2026-11-30)
+
+Extract the archive into `data/processed/` alongside the existing 6h and 1h tables,
+then run `python scripts/run_analysis.py --analysis time-curve`.
+
 By default, the lead-time curve shows the model with the highest mean 6h development CV
 PR-AUC. It uses that model's 6h tuned settings and the same development flights at all five
 horizons. To plot every model, use `--analysis time-curve --all-models --output-dir reports/analysis-all-models`.
