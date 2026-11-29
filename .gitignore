@@ -13,3 +13,7 @@ __pycache__/
 .superpowers/
 reports/tuning/*.db
 reports/tables/cv_raw.csv.lock
+
+# teammates' training handoffs (combined into configs/tuned and reports/tables/cv_raw.csv)
+handoffs/
+.idea/
