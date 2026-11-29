@@ -1,16 +1,53 @@
 # Will This Flight Leave Late? — Flight Departure Delay Prediction
 
 Predict whether a US flight leaves the gate **≥ 15 minutes late**, using only information available at a
-checkpoint **T** before scheduled departure (T = 6 h and T = 1 h), and measure how much of the delay is
-predictable from which kind of information (schedule, history, airport congestion, weather, aircraft rotation).
+checkpoint **T** before its scheduled departure (**T − 6 h** and **T − 1 h**), and measure how much of the delay is
+predictable from which kind of information: schedule, history, airport congestion, weather and the aircraft's
+previous flight.
 
-- **Data:** BTS Reporting Carrier On-Time Performance (Jan 2023 – Jun 2024, public domain) + airport METAR
-  observations from the Iowa Environmental Mesonet ASOS archive. Download dates are in [`data/MANIFEST.md`](data/MANIFEST.md).
-- **Protocol:** time-only splits, rolling-origin validation (Jan–Apr 2024), 1-day gap, test period
-  2024-05-02 → 2024-06-30 used once. Every feature is computed from events with timestamp ≤ T and checked by leak tests.
-- **Models:** majority baseline, Decision Tree, Random Forest, PCA + Logistic Regression vs. no PCA, AdaBoost,
-  Gradient Boosting, XGBoost, LightGBM, CatBoost.
-- **Design & plan:** [`docs/superpowers/specs`](docs/superpowers/specs) · [`docs/superpowers/plans`](docs/superpowers/plans) · brief in [`docs/brief`](docs/brief).
+- **Data:** 10.3 M flights from the BTS Reporting Carrier On-Time Performance table (Jan 2023 – Jun 2024) and
+  airport METAR observations from the Iowa Environmental Mesonet ASOS archive. Download dates and SHA-256 hashes
+  are in [`data/MANIFEST.md`](data/MANIFEST.md). Targets: 6.6 M departures from the 30 busiest airports.
+- **Leak-safe by construction:** every feature carries an as-of timestamp that must be ≤ T, and a corruption
+  test scrambles everything after T and checks that no feature changes.
+- **Protocol:** time-only splits; rolling-origin validation on Jan–Apr 2024 (4 folds × 3 seeds) with a 1-day gap;
+  test period **2024-05-02 → 2024-06-30** (768,541 flights) scored **once**, under a lock.
+- **Models:** majority and historical-rate baselines, Decision Tree, Random Forest, Logistic Regression with and
+  without PCA, AdaBoost, sklearn Gradient Boosting, XGBoost, LightGBM, CatBoost.
+- **Design & plan:** [`docs/superpowers/specs`](docs/superpowers/specs) · [`docs/superpowers/plans`](docs/superpowers/plans) ·
+  brief in [`docs/brief`](docs/brief) · report sections in [`docs/report`](docs/report).
+
+## Results
+
+### Development CV (mean over 4 folds × 3 seeds)
+
+| Model | T−6h ROC-AUC | T−6h PR-AUC | T−1h ROC-AUC | T−1h PR-AUC |
+|---|---|---|---|---|
+| **CatBoost** | **0.758** | **0.527** | **0.849** | **0.723** |
+| LightGBM | 0.755 | 0.523 | 0.847 | 0.720 |
+| XGBoost | 0.754 | 0.519 | 0.846 | 0.718 |
+| sklearn Gradient Boosting | 0.754 | 0.518 | 0.843 | 0.712 |
+| Random Forest | 0.753 | 0.515 | 0.844 | 0.713 |
+| AdaBoost | 0.729 | 0.477 | 0.826 | 0.677 |
+| Decision Tree | 0.719 | 0.471 | 0.827 | 0.686 |
+| Logistic Regression | 0.726 | 0.455 | 0.830 | 0.671 |
+| PCA + Logistic Regression | 0.724 | 0.452 | 0.823 | 0.661 |
+| Historical late rate | 0.664 | 0.330 | 0.664 | 0.331 |
+| Majority | 0.500 | 0.209 | 0.500 | 0.209 |
+
+- **One hour makes a large difference:** every feature-based model gains about +0.09 ROC-AUC and +0.20 PR-AUC
+  from T−6h to T−1h, mostly because the aircraft's previous flight has usually departed by then.
+- The five tree ensembles are within ~0.005 ROC-AUC of each other (inside their seed/fold spread); CatBoost leads
+  on mean PR-AUC at both checkpoints and is the model explained with SHAP.
+- PCA slightly lowers Logistic Regression at both checkpoints.
+
+Full table with standard deviations, Brier score and delay-minutes captured: `python scripts/make_tables.py`
+→ `reports/tables/results_cv.{csv,md,tex}`.
+
+### Test period (scored once)
+
+_Added after the one-time run: `reports/tables/results_test.{csv,md,tex}`, plus calibration, per-slice results
+and SHAP in `reports/test/`._
 
 ## Setup
 
@@ -19,6 +56,72 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate   |  macOS/Linux: source .venv/bin/activate
 pip install -e ".[dev]"
 pytest -q
+```
+
+## Reproduce
+
+Run from the repository root, in this order. Raw data, interim tables and feature files are git-ignored.
+
+```bash
+# 1. Data
+python scripts/download_data.py                      # BTS monthly archives (recorded in data/MANIFEST.md)
+python scripts/download_data.py --source airports    # airport coordinates -> time zones
+python scripts/build_dataset.py --stage clean        # flights.parquet, schedule.parquet, configs/airports_top30.txt
+python scripts/download_data.py --source weather     # IEM ASOS for the 30 target airports
+
+# 2. Features (one table per checkpoint; the extra checkpoints feed the lead-time curve)
+python scripts/build_dataset.py --stage features --checkpoint 12 --checkpoint 6 --checkpoint 3 --checkpoint 1 --checkpoint 0.5
+
+# 3. Tune + CV on development folds (repeat for --checkpoint 1)
+python scripts/tune.py   --checkpoint 6 --all
+python scripts/run_cv.py --checkpoint 6 --all
+
+# 4. Development analyses: feature ladder, lead-time curve, deliberate leak
+python scripts/run_analysis.py
+python scripts/run_leak_canary.py
+
+# 5. The one-time test run, then the results tables
+python scripts/run_test.py        # runs ONCE: writes reports/test/LOCK and refuses a second run
+python scripts/make_tables.py
+```
+
+Settings that keep the run laptop-sized live in [`configs/default.yaml`](configs/default.yaml): every fit trains on
+at most **200,000** week-stratified rows, tuning uses a 5% sample with 10 Optuna trials (5 random, then TPE), and
+validation and test are always scored on every flight.
+
+**Splitting training across machines.** `tune.py` and `run_cv.py` accept `--model` (repeatable), so each person
+can run a subset of models on the same commit and the same feature files (check their SHA-256). Put each person's
+`cv_raw.csv` and `<model>_T<h>h.json` files in `handoffs/<name>/` and combine them:
+
+```bash
+python scripts/combine_cv.py handoffs/om handoffs/taneesh handoffs/tanuj handoffs/hrishabh handoffs/aryan
+```
+
+It refuses gaps, duplicate or extra runs, and settings files that do not match their own CV rows, and writes
+nothing unless every check passes.
+
+The development analyses write fold-and-seed scores, mean and standard deviation tables,
+and ROC-AUC and PR-AUC figures to `reports/analysis/`. The feature ladder fixes model settings
+within each benchmark checkpoint as it adds G1 through G5 for every applicable model.
+By default, the lead-time curve shows the model with the highest mean 6h development CV
+PR-AUC. It uses that model's 6h tuned settings and the same development flights at all five
+horizons. To plot every model, use `--analysis time-curve --all-models --output-dir reports/analysis-all-models`.
+Use `--model` to select specific models or `--analysis ladder` to run only the ladder.
+The command checks the requested feature tables and tuned settings before starting any fits.
+
+## Repository layout
+
+```
+configs/            default.yaml (every protocol constant), airports_top30.txt, tuned/ (22 settings files)
+data/MANIFEST.md    source URLs, download times, SHA-256 (data itself is git-ignored)
+src/flightdelay/    data/ (download, airports, weather), clean.py, features/ (G1–G5, leak checks, build),
+                    audit.py, split.py, models/ (registry, search spaces), evaluate.py, benchmark.py,
+                    test_run.py (one-time test), tables.py, analysis/ (calibration, slices, SHAP, ladder, ...)
+scripts/            command-line entry points (see Reproduce)
+notebooks/          01_eda.ipynb (development data only)
+reports/            tables/ (cleaning report, column audit, CV and test results), figures/, test/
+docs/               brief, design spec, plan, report sections
+tests/              leak, split, model, combine and end-to-end tests (pytest)
 ```
 
 ## Team workflow
@@ -95,33 +198,7 @@ for h in (12, 6, 3, 1, 0.5):
 ```
 If you pass the cleaned flights instead (no flag), the check also drops and adds rows after T, and a count like `g3_sched_next1h` fails. For weather, pass the weather table as the events and use `WEATHER_OUTCOMES`. If your builder takes extra arguments, wrap it with `functools.partial`. The example above passes both checks in about 15 s.
 
-## Reproduce (filled in as tasks land)
-
-```bash
-python scripts/download_data.py                     # Task 1, BTS flight data
-python scripts/download_data.py --source airports   # Task 2, airport time-zone lookup
-python scripts/build_dataset.py                     # Task 3, 10
-python scripts/download_data.py --source weather    # After Task 3 writes configs/airports_top30.txt
-python scripts/build_dataset.py --stage features --checkpoint 12 --checkpoint 6 --checkpoint 3 --checkpoint 1 --checkpoint 0.5
-python scripts/tune.py --checkpoint 6 --all
-python scripts/tune.py --checkpoint 1 --all
-python scripts/run_cv.py --checkpoint 6
-python scripts/run_cv.py --checkpoint 1
-python scripts/run_analysis.py
-python scripts/run_test.py           # runs ONCE
-python scripts/make_tables.py
-```
-
-The development analyses write fold-and-seed scores, mean and standard deviation tables,
-and ROC-AUC and PR-AUC figures to `reports/analysis/`. The feature ladder fixes model settings
-within each benchmark checkpoint as it adds G1 through G5 for every applicable model.
-By default, the lead-time curve shows the model with the highest mean 6h development CV
-PR-AUC. It uses that model's 6h tuned settings and the same development flights at all five
-horizons. To plot every model, use `--analysis time-curve --all-models --output-dir reports/analysis-all-models`.
-Use `--model` to select specific models or `--analysis ladder` to run only the ladder.
-The command checks the requested feature tables and tuned settings before starting any fits.
-
-### Flights and schedule outputs
+## Data tables: flights and raw schedule
 
 `python scripts/build_dataset.py --stage clean` writes both `data/interim/flights.parquet`
 and `data/interim/schedule.parquet` in monthly batches. The schedule includes cancelled and
