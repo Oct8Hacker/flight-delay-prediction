@@ -17,7 +17,7 @@ predictable from which kind of information (schedule, history, airport congestio
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate   |  macOS/Linux: source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e ".[dev,ui]"
 pytest -q
 ```
 
@@ -120,6 +120,25 @@ PR-AUC. It uses that model's 6h tuned settings and the same development flights 
 horizons. To plot every model, use `--analysis time-curve --all-models --output-dir reports/analysis-all-models`.
 Use `--model` to select specific models or `--analysis ladder` to run only the ladder.
 The command checks the requested feature tables and tuned settings before starting any fits.
+
+### Flight delay dashboard
+
+Install the UI extra, then launch the local Streamlit dashboard from the repository root.
+
+```bash
+python -m pip install -e ".[ui]"
+python -m streamlit run scripts/flight_delay_app.py
+```
+
+To demo the flight picker before the final holdout run, build the 6h and 1h feature
+tables and run `python scripts/build_ui_demo.py`. It fits logistic regression and
+LightGBM on a sample of training flights from the last development fold and saves
+predictions for later validation flights at both checkpoints. The dashboard labels
+these results **Development preview**. It also shows the feature ladder and lead-time
+reports from `scripts/run_analysis.py` when they are available. After the final-run
+lock records completion, the dashboard reads the holdout predictions and calibration
+from `reports/test/`. Keep the matching 6h and 1h feature tables in `data/processed/`
+so it can look up the carrier, destination, and airport congestion by flight ID.
 
 ### Flights and schedule outputs
 
