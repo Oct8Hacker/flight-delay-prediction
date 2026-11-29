@@ -106,3 +106,90 @@ def test_analysis_command_writes_fold_scores_summaries_and_figures(analysis_data
     assert pd.read_csv(out / "time_curve_summary.csv")["roc_auc_std"].tolist() == [0.0] * 5
     for figure in ("ladder_T6h.png", "ladder_T1h.png", "time_curve.png"):
         assert (out / figure).read_bytes().startswith(b"\x89PNG")
+
+
+@pytest.mark.parametrize("all_models", [False, True])
+def test_lead_time_default_uses_best_cv_model_with_all_model_opt_in(
+    analysis_data, tmp_path, monkeypatch, all_models,
+):
+    from scripts import run_analysis
+
+    cfg, frame = analysis_data
+    models = ["majority", "decision_tree"]
+    for checkpoint in cfg.time_curve_hours:
+        write_features(frame, cfg, checkpoint)
+    tuned = tmp_path / "tuned"
+    tuned.mkdir()
+    for checkpoint in cfg.checkpoint_hours:
+        for model in models:
+            (tuned / f"{model}_T{checkpoint}h.json").write_text("{}", encoding="utf-8")
+    if not all_models:
+        cv_path = cfg.paths["reports"] / "tables" / "cv_raw.csv"
+        cv_path.parent.mkdir(parents=True)
+        pd.DataFrame([
+            dict(checkpoint=h, model=model, fold=0, seed=seed,
+                 pr_auc=0.8 if (model == "decision_tree") == (h == 6) else 0.5)
+            for h in cfg.checkpoint_hours for model in models for seed in cfg.seeds
+        ]).to_csv(cv_path, index=False)
+    monkeypatch.setattr(run_analysis, "load_config", lambda *_: cfg)
+    monkeypatch.setattr(run_analysis, "MODEL_NAMES", models)
+    flags = ["--all-models"] if all_models else []
+
+    run_analysis.main(["--tuned-dir", str(tuned), *flags])
+
+    out = cfg.paths["reports"] / "analysis"
+    assert set(pd.read_csv(out / "ladder_cv.csv")["model"]) == set(models)
+    assert set(pd.read_csv(out / "time_curve_cv.csv")["model"]) == (
+        set(models) if all_models else {"decision_tree"}
+    )
+
+
+@pytest.mark.parametrize(
+    ("missing_feature", "missing_settings", "expected_file"),
+    [(12, None, "features_T12h.parquet"), (None, 1, "majority_T1h.json")],
+)
+def test_missing_input_fails_before_writing_analysis_output(
+    analysis_data, tmp_path, monkeypatch, missing_feature, missing_settings, expected_file,
+):
+    from scripts import run_analysis
+
+    cfg, frame = analysis_data
+    for checkpoint in cfg.time_curve_hours:
+        if checkpoint != missing_feature:
+            write_features(frame, cfg, checkpoint)
+    tuned = tmp_path / "tuned"
+    tuned.mkdir()
+    for checkpoint in cfg.checkpoint_hours:
+        if checkpoint != missing_settings:
+            (tuned / f"majority_T{checkpoint}h.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(run_analysis, "load_config", lambda *_: cfg)
+
+    def unexpected_fit(*args, **kwargs):
+        pytest.fail("An analysis started with missing input files")
+
+    monkeypatch.setattr(run_analysis, "information_ladder", unexpected_fit)
+    monkeypatch.setattr(run_analysis, "time_curve", unexpected_fit)
+    with pytest.raises(FileNotFoundError) as failure:
+        run_analysis.main(["--model", "majority", "--tuned-dir", str(tuned)])
+
+    assert expected_file in str(failure.value)
+    assert not (cfg.paths["reports"] / "analysis").exists()
+
+
+def test_default_curve_requires_cv_scores_for_each_candidate(analysis_data, tmp_path, monkeypatch):
+    from scripts import run_analysis
+
+    cfg, frame = analysis_data
+    for checkpoint in cfg.time_curve_hours:
+        write_features(frame, cfg, checkpoint)
+    cv_path = cfg.paths["reports"] / "tables" / "cv_raw.csv"
+    cv_path.parent.mkdir(parents=True)
+    pd.DataFrame([
+        dict(checkpoint=6, model="majority", fold=0, seed=seed, pr_auc=0.5)
+        for seed in cfg.seeds
+    ]).to_csv(cv_path, index=False)
+    monkeypatch.setattr(run_analysis, "load_config", lambda *_: cfg)
+    monkeypatch.setattr(run_analysis, "MODEL_NAMES", ["majority", "decision_tree"])
+
+    with pytest.raises(ValueError, match="CV results are incomplete"):
+        run_analysis.main(["--analysis", "time-curve", "--tuned-dir", str(tmp_path)])

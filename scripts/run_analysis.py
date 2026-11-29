@@ -11,8 +11,10 @@ from matplotlib.figure import Figure
 
 from flightdelay.analysis.ladder import information_ladder
 from flightdelay.analysis.time_curve import time_curve
-from flightdelay.config import DEFAULT_CONFIG, REPO_ROOT, load_config
+from flightdelay.config import Config, DEFAULT_CONFIG, REPO_ROOT, load_config
+from flightdelay.features.build import features_path
 from flightdelay.models.registry import MODEL_NAMES
+from flightdelay.test_run import best_cv_model, check_cv_coverage
 
 
 def load_settings(tuned_dir: Path, models: list[str], checkpoint: float) -> dict[str, dict]:
@@ -23,6 +25,19 @@ def load_settings(tuned_dir: Path, models: list[str], checkpoint: float) -> dict
             raise FileNotFoundError(f"Missing tuned settings {path}. Run tuning at T-{checkpoint:g}h first.")
         settings[model] = json.loads(path.read_text(encoding="utf-8"))
     return settings
+
+
+def select_curve_model(cfg: Config, checkpoint: float) -> str:
+    """Select the model by mean development PR-AUC at the settings checkpoint."""
+    path = cfg.paths["reports"] / "tables" / "cv_raw.csv"
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"Missing development CV results {path}. Run CV at T-{checkpoint:g}h "
+            "or select models explicitly with --model or --all-models."
+        )
+    cv = pd.read_csv(path)
+    check_cv_coverage(cv, MODEL_NAMES, [checkpoint], len(cfg.val_months), cfg.seeds)
+    return best_cv_model(cv, checkpoint, MODEL_NAMES)
 
 
 def write_tables(runs: pd.DataFrame, keys: list[str], stem: Path) -> pd.DataFrame:
@@ -71,8 +86,11 @@ def plot_scores(summary, dimension, values, labels, xlabel, title, path):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--analysis", choices=("all", "ladder", "time-curve"), default="all")
-    parser.add_argument("--model", choices=MODEL_NAMES, action="append",
-                        help="Select a model, repeatable. All models run by default.")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--model", choices=MODEL_NAMES, action="append",
+                           help="Select a model for the requested analyses, repeatable.")
+    selection.add_argument("--all-models", action="store_true",
+                           help="Include every model in the lead-time curve.")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--tuned-dir", type=Path, default=REPO_ROOT / "configs" / "tuned")
     parser.add_argument("--output-dir", type=Path)
@@ -80,18 +98,36 @@ def main(argv=None):
                         help="Use settings tuned at this benchmark checkpoint throughout the time curve.")
     args = parser.parse_args(argv)
     cfg = load_config(args.config)
+    run_ladder = args.analysis in ("all", "ladder")
+    run_curve = args.analysis in ("all", "time-curve")
     models = list(dict.fromkeys(args.model or MODEL_NAMES))
     anchor = cfg.checkpoint_hours[0] if args.reference_checkpoint is None else args.reference_checkpoint
-    if args.analysis != "ladder" and anchor not in cfg.checkpoint_hours:
+    if run_curve and anchor not in cfg.checkpoint_hours:
         parser.error("--reference-checkpoint must be one of the configured benchmark checkpoints")
+
+    ladder_hours = cfg.checkpoint_hours if run_ladder else ()
+    curve_hours = cfg.time_curve_hours if run_curve else ()
+    feature_files = [features_path(cfg, h) for h in dict.fromkeys((*ladder_hours, *curve_hours))]
+    missing = [str(path) for path in feature_files if not path.is_file()]
+    if missing:
+        raise FileNotFoundError("Missing feature tables. Run the feature build for these checkpoints first:\n"
+                                + "\n".join(missing))
+
+    ladder_settings = {h: load_settings(args.tuned_dir, models, h) for h in ladder_hours}
+    curve_settings = {}
+    if run_curve:
+        curve_models = models if args.model or args.all_models else [select_curve_model(cfg, anchor)]
+        if anchor in ladder_settings:
+            curve_settings = {model: ladder_settings[anchor][model] for model in curve_models}
+        else:
+            curve_settings = load_settings(args.tuned_dir, curve_models, anchor)
 
     output = args.output_dir or cfg.paths["reports"] / "analysis"
     output.mkdir(parents=True, exist_ok=True)
 
-    if args.analysis in ("all", "ladder"):
+    if run_ladder:
         runs = pd.concat([
-            information_ladder(cfg, h, load_settings(args.tuned_dir, models, h))
-            for h in cfg.checkpoint_hours
+            information_ladder(cfg, h, settings) for h, settings in ladder_settings.items()
         ], ignore_index=True)
         summary = write_tables(runs, ["checkpoint", "model", "n_groups", "added_group"], output / "ladder")
         for checkpoint, group in summary.groupby("checkpoint", sort=False):
@@ -99,8 +135,8 @@ def main(argv=None):
                         "Last feature group added (cumulative)", f"Feature ladder at T-{checkpoint:g}h",
                         output / f"ladder_T{checkpoint:g}h.png")
 
-    if args.analysis in ("all", "time-curve"):
-        runs = time_curve(cfg, load_settings(args.tuned_dir, models, anchor), reference_checkpoint=anchor)
+    if curve_settings:
+        runs = time_curve(cfg, curve_settings, reference_checkpoint=anchor)
         summary = write_tables(runs, ["checkpoint", "model", "settings_checkpoint"], output / "time_curve")
         plot_scores(summary, "checkpoint", cfg.time_curve_hours,
                     [f"{h:g}h" if h >= 1 else f"{h * 60:g}min" for h in cfg.time_curve_hours],

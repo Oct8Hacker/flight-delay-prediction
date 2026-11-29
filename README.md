@@ -114,9 +114,12 @@ python scripts/make_tables.py
 
 The development analyses write fold-and-seed scores, mean and standard deviation tables,
 and ROC-AUC and PR-AUC figures to `reports/analysis/`. The feature ladder fixes model settings
-within each benchmark checkpoint as it adds G1 through G5. The lead-time curve uses the
-same development flights and the 6h tuned settings at all five horizons by default.
-For just one experiment, use `--analysis ladder` or `--analysis time-curve`.
+within each benchmark checkpoint as it adds G1 through G5 for every applicable model.
+By default, the lead-time curve shows the model with the highest mean 6h development CV
+PR-AUC. It uses that model's 6h tuned settings and the same development flights at all five
+horizons. To plot every model, use `--analysis time-curve --all-models --output-dir reports/analysis-all-models`.
+Use `--model` to select specific models or `--analysis ladder` to run only the ladder.
+The command checks the requested feature tables and tuned settings before starting any fits.
 
 ### Flights and schedule outputs
 
