@@ -115,7 +115,17 @@ def test_unaudited_and_outcome_like_helpers(monkeypatch):
     assert outcome_like(cols) == ["g5_bad"]
 
 
-def test_write_audit_table(tmp_path):
+@pytest.mark.parametrize("missing_group", [None, "G4"], ids=["all-builders", "missing-builder"])
+def test_write_audit_table(tmp_path, monkeypatch, missing_group):
+    for group, name in audit.GROUP_MODULES.items():
+        module = None
+        if group != missing_group:
+            module = types.ModuleType(name)
+            setattr(module, f"{group}_AUDIT_ROWS", [
+                (f"{group.lower()}_example", "test source", "observed-by-T", "test justification"),
+            ])
+        monkeypatch.setitem(sys.modules, name, module)
+
     csv_path, md_path = write_audit_table(tmp_path / "column_audit")
     df = pd.read_csv(csv_path)
     assert list(df.columns) == ["section", "column", "source", "audit_type", "justification"]
@@ -124,4 +134,9 @@ def test_write_audit_table(tmp_path):
     assert "| column | type | justification | source |" in md
     for title in audit.GROUP_SECTIONS.values():
         assert f"## {title}" in md
-    assert "To be filled" in md  # empty groups say so instead of vanishing
+    placeholders = [line for line in md.splitlines() if "To be filled" in line]
+    if missing_group is None:
+        assert placeholders == []
+    else:
+        assert len(placeholders) == 1
+        assert placeholders[0].startswith(f"_To be filled by the {missing_group} owner:")
