@@ -84,7 +84,9 @@ def pipeline(tmp_path_factory):
     tables.mkdir(parents=True)
     cv.to_csv(tables / "cv_raw.csv", index=False)
 
-    metrics = run_test(cfg, MODEL_NAMES, tuned_dir=tuned)
+    from scripts.run_test import make_analyses
+
+    metrics = run_test(cfg, MODEL_NAMES, tuned_dir=tuned, analyses=make_analyses())
     return cfg, flights, frames, cv, metrics
 
 
@@ -119,6 +121,12 @@ def test_test_run_scores_every_model_once(pipeline):
         p = pred.filter(regex=r"^p_")
         assert p.shape[1] == len(MODEL_NAMES) * len(cfg.seeds)
         assert np.isfinite(p.to_numpy()).all() and p.to_numpy().min() >= 0 and p.to_numpy().max() <= 1
+        slices = pd.read_csv(out / f"slices_T{h}h.csv")
+        assert set(slices["model"]) == set(MODEL_NAMES)
+        assert (slices.groupby(["model", "dimension"])["n_flights"].sum() == n_test).all()
+        best = lock["best_model_by_cv"][str(h)]
+        assert (out / f"shap_{best}_T{h}h.png").is_file()
+        assert (out / f"calibration_T{h}h.png").is_file()
 
 
 def test_make_tables_writes_final_tables(pipeline, monkeypatch):
