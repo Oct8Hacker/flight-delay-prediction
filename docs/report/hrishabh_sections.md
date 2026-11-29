@@ -65,7 +65,7 @@ Tail_Number is classified as known-in-advance. Airlines plan aircraft assignment
 
 The limitation is that BTS records the aircraft that actually flew, not the aircraft that was planned. When an airline swaps aircraft on the day of operation, often in response to the very delays we are trying to predict, the recorded tail reflects a decision made after T. The rotation links can therefore carry future information, and neither leak check can detect it, because the tail column has no event time. For example, a swap often replaces a late planned aircraft with an on-time one, which could make G5 look weaker; other swaps could bias it the other way, so the sign is unknown. BTS does not record the planned aircraft, so neither the swap rate nor its effect can be measured from these data. We therefore state it as an unquantified limitation.
 
-At each checkpoint, the G5 ablation (`scripts/analysis/g5_checkpoint_ablation.py`) runs every development fold from `make_splits` with every configured seed. It reports ROC-AUC, PR-AUC and the paired gains from adding G5 as mean ± sample standard deviation across fold–seed pairs. The holdout is excluded from feature building and evaluation. It shows how G5's value changes with lead time. Among development targets, the previous leg had departed by T for 8.61% at 12 h, 24.06% at 6 h, 64.32% at 3 h, 93.92% at 1 h, and 94.51% at 0.5 h (Section 4.6). [TBD: G5 PR-AUC gain at each checkpoint.] This comparison is not a measurement of the swap effect: at every checkpoint the gain mixes genuine signal with any swap effect, and the two cannot be separated.
+At each checkpoint, the G5 ablation (`scripts/analysis/g5_checkpoint_ablation.py`) runs every development fold from `make_splits` with every configured seed. It reports ROC-AUC, PR-AUC and the paired gains from adding G5 as mean ± sample standard deviation across fold–seed pairs. The holdout is excluded from feature building and evaluation. It shows how G5's value changes with lead time. Among development targets, the previous leg had departed by T for 8.61% at 12 h, 24.06% at 6 h, 64.32% at 3 h, 93.92% at 1 h, and 94.51% at 0.5 h (Section 4.6). Section 4.7 reports the paired gains. This comparison is not a measurement of the swap effect: at every checkpoint the gain mixes genuine signal with any swap effect, and the two cannot be separated.
 
 ## 3. Leak checks
 
@@ -182,3 +182,21 @@ A previous leg within the G5 gap was found for 5,615,096 of 5,849,747 developmen
 | 3 | 3,762,625 (64.32%) | 1,175,043 (20.09%) |
 | 1 | 5,494,016 (93.92%) | 3,803,032 (65.01%) |
 | 0.5 | 5,528,860 (94.51%) | 5,003,531 (85.53%) |
+
+### 4.7 Development-only G5 ablation results
+
+At each checkpoint, the ablation used the four rolling-origin development folds from `make_splits` (January through April 2024) and seeds 0, 1, and 2. Within each fold–seed pair, both fits used the same training and validation rows, labels, LightGBM settings, and seed. The feature sets differed only by inclusion of the G5 columns. The holdout was unused. Flights and the raw schedule were filtered by scheduled departure and weather by observation time before feature building, with all three cut off at the end of development.
+
+Each gain is the score with G5 minus the score without G5. The table reports mean ± sample standard deviation across 12 paired differences per checkpoint.
+
+| Hours before departure | Paired ROC-AUC gain | Paired PR-AUC gain |
+|---:|---:|---:|
+| 12 | +0.045777 ± 0.003167 | +0.119245 ± 0.011733 |
+| 6 | +0.055827 ± 0.003347 | +0.131692 ± 0.011361 |
+| 3 | +0.094688 ± 0.004157 | +0.218440 ± 0.014686 |
+| 1 | +0.120999 ± 0.004649 | +0.270941 ± 0.019068 |
+| 0.5 | +0.133863 ± 0.004686 | +0.307811 ± 0.022109 |
+
+Mean gains in both metrics increased at every shorter lead time. The mean ROC-AUC gain rose from 0.046 at 12 h to 0.134 at 0.5 h, while the mean PR-AUC gain rose from 0.119 to 0.308. Over the same interval the share of targets whose previous leg had departed by the checkpoint rose from 8.61% to 94.51% (Section 4.6).
+
+BTS records the aircraft that actually flew. Same-day swaps can therefore affect the rotation links, and the data cannot separate their effect from the observed G5 gains. The size and direction of any swap bias remain unknown.
