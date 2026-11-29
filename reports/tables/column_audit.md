@@ -163,7 +163,20 @@ Types: **known-in-advance** (published schedule/calendar), **observed-by-T** (an
 
 ## G4 Weather
 
-_To be filled by the G4 owner: add `G4_AUDIT_ROWS` to `src/flightdelay/features/weather.py`._
+| column | type | justification | source |
+|---|---|---|---|
+| `g4_temp_f` | observed-by-T | Measurement from the latest origin observation at or before the checkpoint and within the age limit. | IEM ASOS/METAR: temp_f |
+| `g4_wind_kt` | observed-by-T | Measurement from the latest origin observation at or before the checkpoint and within the age limit. | IEM ASOS/METAR: wind_kt |
+| `g4_gust_kt` | observed-by-T | Measurement from the latest origin observation at or before the checkpoint and within the age limit. | IEM ASOS/METAR: gust_kt |
+| `g4_vis_mi` | observed-by-T | Measurement from the latest origin observation at or before the checkpoint and within the age limit. | IEM ASOS/METAR: vis_mi |
+| `g4_ceiling_ft` | observed-by-T | Measurement from the latest origin observation at or before the checkpoint and within the age limit. | IEM ASOS/METAR: ceiling_ft |
+| `g4_precip_in` | observed-by-T | Measurement from the latest origin observation at or before the checkpoint and within the age limit. | IEM ASOS/METAR: precip_in |
+| `g4_ts` | observed-by-T | Measurement from the latest origin observation at or before the checkpoint and within the age limit. | IEM ASOS/METAR: wx_ts |
+| `g4_snow` | observed-by-T | Measurement from the latest origin observation at or before the checkpoint and within the age limit. | IEM ASOS/METAR: wx_snow |
+| `g4_fog` | observed-by-T | Measurement from the latest origin observation at or before the checkpoint and within the age limit. | IEM ASOS/METAR: wx_fog |
+| `g4_rain` | observed-by-T | Measurement from the latest origin observation at or before the checkpoint and within the age limit. | IEM ASOS/METAR: wx_rain |
+| `g4_obs_age_min` | observed-by-T | Minutes from the selected observation to the checkpoint. | IEM ASOS/METAR: obs_utc |
+| `g4_wx_missing` | observed-by-T | Whether no observation at the origin is available within the checkpoint's lookback window. | IEM ASOS/METAR: obs_utc |
 
 ## G5 Rotation
 

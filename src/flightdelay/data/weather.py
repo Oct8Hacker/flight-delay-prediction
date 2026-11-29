@@ -71,12 +71,18 @@ def clean_asos(raw: pd.DataFrame) -> pd.DataFrame:
     for original, column in _NUMERIC_FIELDS.items():
         weather[column] = pd.to_numeric(raw[original], errors="coerce").astype("float32")
 
+    coverage = raw[_COVERAGE_FIELDS].apply(
+        lambda layer: layer.astype("string").str.strip().str.upper()
+    )
     heights = raw[_HEIGHT_FIELDS].apply(pd.to_numeric, errors="coerce")
-    ceiling_layers = raw[_COVERAGE_FIELDS].isin(["BKN", "OVC", "VV"])
+    ceiling_layers = coverage.isin(["BKN", "OVC", "VV"])
     ceiling_layers.columns = _HEIGHT_FIELDS
-    weather["ceiling_ft"] = heights.where(ceiling_layers).min(axis=1).where(
-        ceiling_layers.any(axis=1), 99999
-    ).astype("float32")
+    # Use the no-ceiling sentinel only if the observation actually reports sky conditions.
+    no_ceiling = coverage.isin(["CLR", "SKC", "NSC", "NCD", "FEW", "SCT"]).any(axis=1)
+    no_ceiling &= ~ceiling_layers.any(axis=1)
+    weather["ceiling_ft"] = (
+        heights.where(ceiling_layers).min(axis=1).mask(no_ceiling, 99999).astype("float32")
+    )
     # Trace is a measured amount below the reporting precision. Keep it distinct
     # from missing data by storing zero inches.
     precip = pd.to_numeric(raw["p01i"], errors="coerce")

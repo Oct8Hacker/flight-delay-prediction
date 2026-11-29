@@ -106,6 +106,18 @@ G3 Congestion,g3_mean_delay_last3h,BTS raw schedule: scheduled and actual depart
 G3 Congestion,g3_late_share_last3h,BTS raw schedule: scheduled and actual departure,observed-by-T,Share of those observed departures delayed by at least the late threshold.
 G3 Congestion,g3_dest_arr_late_share_last3h,BTS raw schedule: destination and gate times,observed-by-T,"Share of other arrivals at the target origin in (T - window, T] delayed by at least the late threshold. Scheduled and actual departures must each be at or before their respective arrivals."
 G3 Congestion,g3_overdue_now,BTS raw schedule: origin and departure times,observed-by-T,"Count other flights at the target origin scheduled in [T - window, T) with no observed departure by T. The final cancellation flag is not used."
+G4 Weather,g4_temp_f,IEM ASOS/METAR: temp_f,observed-by-T,Measurement from the latest origin observation at or before the checkpoint and within the age limit.
+G4 Weather,g4_wind_kt,IEM ASOS/METAR: wind_kt,observed-by-T,Measurement from the latest origin observation at or before the checkpoint and within the age limit.
+G4 Weather,g4_gust_kt,IEM ASOS/METAR: gust_kt,observed-by-T,Measurement from the latest origin observation at or before the checkpoint and within the age limit.
+G4 Weather,g4_vis_mi,IEM ASOS/METAR: vis_mi,observed-by-T,Measurement from the latest origin observation at or before the checkpoint and within the age limit.
+G4 Weather,g4_ceiling_ft,IEM ASOS/METAR: ceiling_ft,observed-by-T,Measurement from the latest origin observation at or before the checkpoint and within the age limit.
+G4 Weather,g4_precip_in,IEM ASOS/METAR: precip_in,observed-by-T,Measurement from the latest origin observation at or before the checkpoint and within the age limit.
+G4 Weather,g4_ts,IEM ASOS/METAR: wx_ts,observed-by-T,Measurement from the latest origin observation at or before the checkpoint and within the age limit.
+G4 Weather,g4_snow,IEM ASOS/METAR: wx_snow,observed-by-T,Measurement from the latest origin observation at or before the checkpoint and within the age limit.
+G4 Weather,g4_fog,IEM ASOS/METAR: wx_fog,observed-by-T,Measurement from the latest origin observation at or before the checkpoint and within the age limit.
+G4 Weather,g4_rain,IEM ASOS/METAR: wx_rain,observed-by-T,Measurement from the latest origin observation at or before the checkpoint and within the age limit.
+G4 Weather,g4_obs_age_min,IEM ASOS/METAR: obs_utc,observed-by-T,Minutes from the selected observation to the checkpoint.
+G4 Weather,g4_wx_missing,IEM ASOS/METAR: obs_utc,observed-by-T,Whether no observation at the origin is available within the checkpoint's lookback window.
 G5 Rotation,g5_has_prev_leg,BTS schedule: same tail's legs,known-in-advance,"Previous leg = same tail's latest scheduled departure before this one, within 18 h."
 G5 Rotation,g5_sched_turn_min,BTS schedule: same tail's legs,known-in-advance,Scheduled turnaround: both times are from the schedule.
 G5 Rotation,g5_prev_same_station,BTS schedule: same tail's legs,known-in-advance,Whether the previous leg lands at this flight's origin. 0 means a leg is missing between them.
