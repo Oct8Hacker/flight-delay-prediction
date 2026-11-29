@@ -104,7 +104,18 @@ Types: **known-in-advance** (published schedule/calendar), **observed-by-T** (an
 
 ## G1 Schedule
 
-_To be filled by the G1 owner: add `G1_AUDIT_ROWS` to `src/flightdelay/features/schedule.py`._
+| column | type | justification | source |
+|---|---|---|---|
+| `g1_hour_local` | known-in-advance | Scheduled departure hour in the origin's local time; fixed when the schedule is published. | BTS schedule: CRSDepTime, origin time zone |
+| `g1_dow` | known-in-advance | Local day of week of the scheduled departure (Mon=0); calendar fact known in advance. | BTS schedule: CRSDepTime, origin time zone |
+| `g1_month` | known-in-advance | Local month of the scheduled departure; calendar fact known in advance. | BTS schedule: CRSDepTime, origin time zone |
+| `g1_days_to_next_holiday` | known-in-advance | Days until the next US federal holiday (capped at 8); holiday dates are fixed in advance. | US federal holiday calendar (python-holidays) |
+| `g1_days_since_holiday` | known-in-advance | Days since the last US federal holiday (capped at 8); holiday dates are fixed in advance. | US federal holiday calendar (python-holidays) |
+| `g1_carrier` | static | Reporting (operating) carrier of the flight; identity fixed in the schedule. | BTS schedule: Reporting_Airline |
+| `g1_origin` | static | Departure airport; identity fixed in the schedule. | BTS schedule: Origin |
+| `g1_dest` | static | Arrival airport; identity fixed in the schedule. | BTS schedule: Dest |
+| `g1_distance` | known-in-advance | Great-circle route distance; property of the scheduled route. | BTS schedule: Distance |
+| `g1_sched_block_min` | known-in-advance | Scheduled gate-to-gate time; published with the schedule (padding is a known airline choice). | BTS schedule: CRSElapsedTime |
 
 ## G2 History
 
@@ -127,8 +138,35 @@ _To be filled by the G1 owner: add `G1_AUDIT_ROWS` to `src/flightdelay/features/
 
 ## G4 Weather
 
-_To be filled by the G4 owner: add `G4_AUDIT_ROWS` to `src/flightdelay/features/weather.py`._
+| column | type | justification | source |
+|---|---|---|---|
+| `g4_temp_f` | observed-by-T | Measurement from the latest origin observation at or before the checkpoint and within the age limit. | IEM ASOS/METAR: temp_f |
+| `g4_wind_kt` | observed-by-T | Measurement from the latest origin observation at or before the checkpoint and within the age limit. | IEM ASOS/METAR: wind_kt |
+| `g4_gust_kt` | observed-by-T | Measurement from the latest origin observation at or before the checkpoint and within the age limit. | IEM ASOS/METAR: gust_kt |
+| `g4_vis_mi` | observed-by-T | Measurement from the latest origin observation at or before the checkpoint and within the age limit. | IEM ASOS/METAR: vis_mi |
+| `g4_ceiling_ft` | observed-by-T | Measurement from the latest origin observation at or before the checkpoint and within the age limit. | IEM ASOS/METAR: ceiling_ft |
+| `g4_precip_in` | observed-by-T | Measurement from the latest origin observation at or before the checkpoint and within the age limit. | IEM ASOS/METAR: precip_in |
+| `g4_ts` | observed-by-T | Measurement from the latest origin observation at or before the checkpoint and within the age limit. | IEM ASOS/METAR: wx_ts |
+| `g4_snow` | observed-by-T | Measurement from the latest origin observation at or before the checkpoint and within the age limit. | IEM ASOS/METAR: wx_snow |
+| `g4_fog` | observed-by-T | Measurement from the latest origin observation at or before the checkpoint and within the age limit. | IEM ASOS/METAR: wx_fog |
+| `g4_rain` | observed-by-T | Measurement from the latest origin observation at or before the checkpoint and within the age limit. | IEM ASOS/METAR: wx_rain |
+| `g4_obs_age_min` | observed-by-T | Minutes from the selected observation to the checkpoint. | IEM ASOS/METAR: obs_utc |
+| `g4_wx_missing` | observed-by-T | Whether no observation at the origin is available within the checkpoint's lookback window. | IEM ASOS/METAR: obs_utc |
 
 ## G5 Rotation
 
-_To be filled by the G5 owner: add `G5_AUDIT_ROWS` to `src/flightdelay/features/rotation.py`._
+| column | type | justification | source |
+|---|---|---|---|
+| `g5_has_prev_leg` | known-in-advance | Previous leg = same tail's latest scheduled departure before this one, within 18 h. | BTS schedule: same tail's legs |
+| `g5_sched_turn_min` | known-in-advance | Scheduled turnaround: both times are from the schedule. | BTS schedule: same tail's legs |
+| `g5_prev_same_station` | known-in-advance | Whether the previous leg lands at this flight's origin. 0 means a leg is missing between them. | BTS schedule: same tail's legs |
+| `g5_prev_departed_by_T` | observed-by-T | Previous leg's actual departure <= T, also for a leg cancelled after pushback. | BTS actual times of the same tail's earlier legs |
+| `g5_prev_dep_delay` | observed-by-T | Shown only if the previous leg departed by T. | BTS actual times of the same tail's earlier legs |
+| `g5_prev_min_delay_by_T` | observed-by-T | Its delay if departed by T, else the lower bound max(0, T - scheduled departure). | BTS actual times of the same tail's earlier legs |
+| `g5_prev_arrived_by_T` | observed-by-T | Previous leg's actual arrival <= T. A diverted leg arrives only if it reached its scheduled destination (BTS DivArrDelay). | BTS actual times of the same tail's earlier legs |
+| `g5_prev_arr_delay` | observed-by-T | Shown only if the previous leg arrived by T. | BTS actual times of the same tail's earlier legs |
+| `g5_inbound_slack_min` | observed-by-T | Scheduled departure minus the earliest inbound arrival consistent with what is known at T. | BTS actual times of the same tail's earlier legs |
+| `g5_known_late_inbound` | observed-by-T | Slack < 0: by T it is certain the aircraft cannot be in by scheduled departure. | BTS actual times of the same tail's earlier legs |
+| `g5_prev2_dep_delay` | observed-by-T | Leg before the previous one, shown only if it departed by T. | BTS actual times of the same tail's earlier legs |
+| `g5_legs_sched_before` | known-in-advance | Same tail's legs scheduled earlier on this flight's origin-local day (not fl_date: 2400 rule). | BTS schedule: same tail's legs |
+| `g5_legs_flown_by_T` | observed-by-T | Of those legs, how many had actually departed by T. | BTS actual times of the same tail's earlier legs |

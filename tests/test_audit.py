@@ -124,4 +124,16 @@ def test_write_audit_table(tmp_path):
     assert "| column | type | justification | source |" in md
     for title in audit.GROUP_SECTIONS.values():
         assert f"## {title}" in md
-    assert "To be filled" in md  # empty groups say so instead of vanishing
+    g4 = df.loc[df["section"].eq(audit.GROUP_SECTIONS["G4"])]
+    assert len(g4) == 12
+    assert set(g4["audit_type"]) == {"observed-by-T"}
+    assert all(f"`{column}`" in md for column in g4["column"])
+
+
+def test_write_audit_table_keeps_missing_group_visible(tmp_path, monkeypatch):
+    module = audit.GROUP_MODULES["G4"]
+    monkeypatch.setitem(sys.modules, module, types.ModuleType(module))
+
+    _, md_path = write_audit_table(tmp_path / "column_audit")
+
+    assert "_To be filled by the G4 owner" in md_path.read_text(encoding="utf-8")
