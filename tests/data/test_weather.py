@@ -140,3 +140,27 @@ def test_missing_height_for_reported_ceiling_stays_missing(asos_csv):
 
     assert pd.isna(cleaned.loc[0, "ceiling_ft"])
     assert cleaned.loc[1, "ceiling_ft"] == 99999
+
+@pytest.mark.parametrize(
+    "coverage,heights,expected",
+    [
+        (["VV ", "M", "M", "M"], ["200", "M", "M", "M"], 200),
+        (["M"] * 4, ["M"] * 4, None),
+        (["M", " M ", "", None], ["M", "M", "M", "M"], None),
+        (["M", " SCT ", None, None], ["M", "3000", "M", "M"], 99999),
+        ([" ovC ", "FEW", "M", "M"], ["M", "1000", "M", "M"], None),
+    ],
+)
+def test_ceiling_uses_reported_sky_conditions(asos_csv, coverage, heights, expected):
+    from flightdelay.data.weather import clean_asos
+
+    raw = pd.read_csv(asos_csv).iloc[[0]].copy()
+    raw.loc[0, ["skyc1", "skyc2", "skyc3", "skyc4"]] = coverage
+    raw.loc[0, ["skyl1", "skyl2", "skyl3", "skyl4"]] = heights
+
+    ceiling = clean_asos(raw)["ceiling_ft"]
+    if expected is None:
+        assert pd.isna(ceiling.iloc[0])
+    else:
+        assert ceiling.iloc[0] == expected
+    assert str(ceiling.dtype) == "float32"

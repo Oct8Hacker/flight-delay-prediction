@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.ensemble import AdaBoostClassifier, GradientBoostingClassifier
 
 from flightdelay.models.registry import build_model
 
@@ -35,6 +36,134 @@ def test_random_forest(features):
     model.fit(features, np.arange(len(features)) % 2)
     assert model["model"].random_state == 17
     assert np.isfinite(model.predict_proba(features)).all()
+
+@pytest.mark.parametrize(
+    ("name", "estimator_type", "tuned_params"),
+    [
+        pytest.param("adaboost", AdaBoostClassifier,
+                     {"n_estimators": 100, "learning_rate": 0.2}, id="adaboost"),
+        pytest.param("sklearn_gb", GradientBoostingClassifier,
+                     {"n_estimators": 150, "learning_rate": 0.2, "max_depth": 2}, id="sklearn_gb"),
+    ],
+)
+def test_sklearn_boosting_uses_tuned_parameters_and_congestion(features, name, estimator_type, tuned_params):
+    from optuna.trial import FixedTrial
+
+    from flightdelay.models.spaces import SEARCH_SPACES
+
+    params = SEARCH_SPACES[name](FixedTrial(tuned_params))
+    model = build_model(name, params, seed=17)
+    classifier = model["model"]
+    assert isinstance(classifier, estimator_type)
+    estimator_params = classifier.get_params()
+    for key, value in tuned_params.items():
+        assert estimator_params[key] == value
+    assert estimator_params["random_state"] == 17
+
+    # Overdue departures are the only input that changes between these predictions.
+    late = np.arange(len(features)) % 2
+    model.fit(features.assign(g3_overdue_now=3 * late), late)
+    future = features.iloc[[0, 0]].assign(
+        g1_origin="unseen", g1_distance=np.nan, g3_overdue_now=[0, 3]
+    )
+    np.testing.assert_array_equal(model.predict(future), [0, 1])
+    np.testing.assert_allclose(model.predict_proba(future).sum(axis=1), [1, 1])
+
+
+@pytest.fixture
+def native_category_examples(features):
+    late = np.arange(len(features)) % 2
+    training = features.assign(
+        g1_origin=pd.Categorical(features["g1_origin"], categories=["ORD", "ATL", "PHX"]),
+        g3_overdue_now=3 * late,
+    )
+    future = features.iloc[[0, 0, 0, 0]].assign(
+        g1_origin=pd.Categorical(["ORD", "ORD", "PHX", None], categories=["PHX", "ATL", "ORD"]),
+        g1_distance=np.nan,
+        g3_overdue_now=[0, 3, 3, 3],
+    )
+    return training, late, future
+
+
+def test_xgboost_uses_congestion_and_training_airport_categories(native_category_examples):
+    from optuna.trial import FixedTrial
+
+    from flightdelay.models.spaces import SEARCH_SPACES
+
+    tuned = {"n_estimators": 100, "learning_rate": 0.1, "max_depth": 4,
+             "subsample": 0.8, "colsample_bytree": 0.9}
+    params = SEARCH_SPACES["xgboost"](FixedTrial(tuned))
+    model = build_model("xgboost", params, seed=17)
+    training, late, future = native_category_examples
+    model.fit(training, late)
+
+    training_airports = model["preprocess"].transform(training)["g1_origin"]
+    future_airports = model["preprocess"].transform(future)["g1_origin"]
+    assert set(training_airports.cat.categories) == {"ATL", "ORD"}
+    assert future_airports.cat.categories.equals(training_airports.cat.categories)
+    assert future_airports.iloc[:2].tolist() == ["ORD", "ORD"]
+    assert future_airports.iloc[2:].isna().all()
+
+    classifier = model["model"]
+    assert {key: classifier.get_params()[key] for key in tuned} == tuned
+    assert classifier.random_state == 17
+    booster = classifier.get_booster()
+    assert booster.feature_types[booster.feature_names.index("g1_origin")] == "c"
+    np.testing.assert_array_equal(model.predict(future), [0, 1, 1, 1])
+    np.testing.assert_allclose(model.predict_proba(future).sum(axis=1), 1)
+
+
+def test_lightgbm_uses_congestion_and_training_airport_categories(native_category_examples):
+    from optuna.trial import FixedTrial
+
+    from flightdelay.models.spaces import SEARCH_SPACES
+
+    tuned = {"n_estimators": 150, "learning_rate": 0.08, "num_leaves": 23,
+             "min_child_samples": 25, "colsample_bytree": 0.9}
+    params = SEARCH_SPACES["lightgbm"](FixedTrial(tuned))
+    model = build_model("lightgbm", {**params, "n_jobs": 1}, seed=17)
+    training, late, future = native_category_examples
+    model.fit(training, late)
+
+    classifier = model["model"]
+    assert {key: classifier.get_params()[key] for key in tuned} == tuned
+    assert classifier.random_state == 17
+    assert classifier.booster_.dump_model()["pandas_categorical"] == [["ORD", "ATL"]]
+    np.testing.assert_array_equal(model.predict(future), [0, 1, 1, 1])
+    np.testing.assert_allclose(model.predict_proba(future).sum(axis=1), 1)
+
+
+def test_catboost_uses_congestion_with_unseen_and_missing_airports(native_category_examples):
+    from optuna.trial import FixedTrial
+
+    from flightdelay.models.spaces import SEARCH_SPACES
+
+    tuned = {"iterations": 150, "learning_rate": 0.1, "depth": 5, "l2_leaf_reg": 2.0}
+    params = SEARCH_SPACES["catboost"](FixedTrial(tuned))
+    model = build_model("catboost", {**params, "thread_count": 1}, seed=17)
+    training, late, future = native_category_examples
+    model.fit(training, late)
+
+    classifier = model["model"]
+    assert {key: classifier.get_params()[key] for key in tuned} == tuned
+    assert classifier.random_seed_ == 17
+    assert classifier.get_cat_feature_indices() == [training.columns.get_loc("g1_origin")]
+    future_airports = model["preprocess"].transform(future)["g1_origin"]
+    assert future_airports.iloc[:3].tolist() == ["ORD", "ORD", "PHX"]
+    assert future_airports.notna().all()
+    np.testing.assert_array_equal(model.predict(future), [0, 1, 1, 1])
+    np.testing.assert_allclose(model.predict_proba(future).sum(axis=1), 1)
+
+
+def test_catboost_accepts_numeric_only_feature_groups(native_category_examples):
+    training, late, future = native_category_examples
+    columns = ["g3_overdue_now"]
+    model = build_model("catboost", {"iterations": 5, "thread_count": 1}, seed=17)
+    model.fit(training[columns], late)
+
+    assert model["model"].get_cat_feature_indices() == []
+    np.testing.assert_array_equal(model.predict(future[columns]), [0, 1, 1, 1])
+
 
 def test_logreg_scaler_uses_training_rows_only(features):
     model = build_model("logreg", {}, 0)
