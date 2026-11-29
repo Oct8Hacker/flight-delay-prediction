@@ -17,3 +17,7 @@ reports/tables/cv_raw.csv.lock
 # teammates' training handoffs (combined into configs/tuned and reports/tables/cv_raw.csv)
 handoffs/
 .idea/
+
+# built by scripts/build_report.py (commit the final PDF explicitly)
+report/report.html
+report/report.pdf

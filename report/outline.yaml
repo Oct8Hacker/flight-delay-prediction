@@ -1,0 +1,161 @@
+# Final report outline, in the order of the brief's deliverables (section 9.3).
+# Build: python scripts/build_report.py   ->  report/report.html, report/report.pdf
+# Each member edits their own docs/report/*.md file; this outline only decides the order.
+
+title: "Will This Flight Leave Late? Predicting US Flight Departure Delays at T − 6 h and T − 1 h"
+meta:
+  - "Aryan Khadgi, Tanuj Shah, Hrishabh Sharma, Om Aghera, Taneesh Bhojawala"
+  - "Repository: https://github.com/Oct8Hacker/flight-delay-prediction"
+
+chapters:
+  - title: Introduction
+    items:
+      - file: report/intro.md
+
+  - title: Data
+    items:
+      - from: docs/report/tanuj-sections.md
+        section: Data sources
+        owner: Tanuj
+
+  - title: Cleaning and preprocessing
+    items:
+      - from: docs/report/tanuj-sections.md
+        section: Cleaning and target definition
+        owner: Tanuj
+
+  - title: Exploratory analysis
+    items:
+      - from: docs/report/tanuj-sections.md
+        section: Exploratory data analysis
+        owner: Tanuj
+      - figure: reports/figures/eda_monthly_volume.png
+        caption: "Monthly flight volume, with the development, gap and test periods."
+      - figure: reports/figures/eda_late_rate_calendar.png
+        caption: "Late rate by hour, day of week and month (development data only)."
+      - figure: reports/figures/eda_late_rate_carrier.png
+        caption: "Late rate by carrier."
+      - figure: reports/figures/eda_late_rate_airport.png
+        caption: "Late rate by origin airport."
+      - figure: reports/figures/eda_previous_leg_delay.png
+        caption: "Late rate against the delay of the aircraft's previous departure."
+      - figure: reports/figures/eda_delay_distribution.png
+        caption: "Distribution of departure delays."
+      - figure: reports/figures/eda_missingness.png
+        caption: "Missing values per column."
+
+  - title: Split design and hold-out protocol
+    items:
+      - from: docs/report/aryan-sections.md
+        section: Split design and hold-out protocol
+        owner: Aryan
+
+  - title: The checkpoint rule and leak checks
+    items:
+      - from: docs/report/hrishabh_sections.md
+        section: The checkpoint rule
+        owner: Hrishabh
+      - title: Leak checks
+        from: docs/report/hrishabh_sections.md
+        section: Leak checks
+        owner: Hrishabh
+
+  - title: Column audit
+    items:
+      - from: docs/report/hrishabh_sections.md
+        section: Column audit
+        owner: Hrishabh
+      - table: reports/tables/column_audit.md
+        caption: "Column audit: every raw BTS column and every feature, with its type and justification."
+
+  - title: Feature engineering
+    items:
+      - file: report/features-overview.md
+      - title: "G1: schedule"
+        from: docs/report/aryan-sections.md
+        section: G1 schedule features
+        owner: Aryan
+      - title: "G2: history"
+        from: docs/report/history-and-model-methods.md
+        section: Historical delay rates
+        owner: Om
+      - title: "G3: airport congestion"
+        todo: "G3 congestion features: windows, overdue departures, why the raw schedule is used"
+        owner: Taneesh
+      - title: "G4: weather"
+        from: docs/report/tanuj-sections.md
+        section: Checkpoint weather features
+        owner: Tanuj
+      - title: "G5: aircraft rotation"
+        from: docs/report/hrishabh_sections.md
+        section: G5 rotation features
+        owner: Hrishabh
+
+  - title: Model setup and tuning
+    items:
+      - from: docs/report/history-and-model-methods.md
+        section: Model setup
+        owner: Om
+      - title: Boosting models
+        todo: "AdaBoost, sklearn GB, XGBoost, LightGBM, CatBoost: encodings, categorical handling, search spaces"
+        owner: Taneesh
+      - title: Tuning and evaluation
+        from: docs/report/history-and-model-methods.md
+        section: Tuning and evaluation protocol
+        owner: Om
+      - title: Decision-tree depth and pruning
+        todo: "Validation PR-AUC against max_depth and ccp_alpha from the tuning studies (brief: depth and pruning choices justified)"
+        owner: Om
+      - title: PCA and explained variance
+        todo: "Cumulative explained variance and PR-AUC against n_components, with LR without PCA as reference (brief: explained-variance analysis)"
+        owner: Om / Aryan
+
+  - title: Results
+    items:
+      - from: docs/report/aryan-sections.md
+        section: Results
+        owner: Aryan
+
+  - title: Extra analysis
+    items:
+      - title: Information ladder
+        todo: "PR-AUC as G1 to G5 are added cumulatively, at both checkpoints (run_analysis.py --analysis ladder)"
+        owner: Taneesh
+      - title: Signal against time to departure
+        todo: "Best model at T = 12, 6, 3, 1 and 0.5 h (run_analysis.py --analysis time-curve)"
+        owner: Taneesh
+      - title: "Novel metric: delay minutes captured at 10%"
+        todo: "Definition, why it matters, results from results_test (DMC@10)"
+        owner: Taneesh
+      - title: Leakage canary
+        todo: "Scores with a deliberately leaky previous-arrival feature against the clean model (run_leak_canary.py)"
+        owner: Taneesh
+      - title: Calibration on the test period
+        figure: reports/test/calibration_T6h.png
+        caption: "Reliability diagram of every model on the test period, T − 6 h."
+      - figure: reports/test/calibration_T1h.png
+        caption: "Reliability diagram of every model on the test period, T − 1 h."
+      - title: What drives the best model
+        figure: reports/test/shap_catboost_T6h.png
+        caption: "Mean absolute SHAP value of CatBoost's inputs on 20,000 test flights, T − 6 h."
+      - figure: reports/test/shap_catboost_T1h.png
+        caption: "Mean absolute SHAP value of CatBoost's inputs on 20,000 test flights, T − 1 h."
+      - todo: "Discussion of calibration, slices (week, airport, carrier, hour, weather) and SHAP"
+        owner: Taneesh
+
+  - title: Limitations
+    items:
+      - from: docs/report/aryan-sections.md
+        section: Limitations
+        owner: Aryan
+
+  - title: References
+    items:
+      - file: report/references.md
+
+  - title: "Appendix: full results tables"
+    items:
+      - table: reports/tables/results_cv.md
+        caption: "Development cross-validation: mean ± std over 4 folds × 3 seeds."
+      - table: reports/tables/results_test.md
+        caption: "Test period (scored once): mean ± std over 3 seeds."
