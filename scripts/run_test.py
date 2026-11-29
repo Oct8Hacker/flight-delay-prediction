@@ -25,21 +25,20 @@ SHAP_ROWS = 20_000
 
 def make_analyses():
     """Task 15 analyses (calibration, weekly drift, slices, SHAP) bound to the test predictions."""
-    from flightdelay.analysis.calibration import calibration_report
+    from flightdelay.analysis.calibration import write_calibration_reports
     from flightdelay.analysis.explain import shap_summary
     from flightdelay.analysis.slices import slice_metrics
 
     def analyses(*, checkpoint, predictions, test, feature_cols, best_model, estimator, out_dir):
         h = f"{checkpoint:g}"
+        write_calibration_reports(predictions, checkpoint, out_dir)
+
         p_cols = [c for c in predictions if c.startswith(f"p_{best_model}_s")]
         pred = predictions.assign(p=predictions[p_cols].mean(axis=1))
         local = pred["sched_dep_utc"].dt.tz_localize(None)
         pred["week"] = local.dt.to_period("W").astype(str)
         if "g1_hour_local" in pred:
             pred["hour_local"] = pred["g1_hour_local"]
-
-        bins, brier = calibration_report(pred["late"], pred["p"])
-        bins.assign(brier=brier).to_csv(out_dir / f"calibration_T{h}h.csv", index=False)
 
         by = [c for c in ["week", "origin", "hour_local", "g4_ts", "g4_snow", "g4_wx_missing"] if c in pred]
         slice_metrics(pred, by=by).to_csv(out_dir / f"slices_T{h}h.csv", index=False)
