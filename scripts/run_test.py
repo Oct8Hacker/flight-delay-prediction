@@ -8,7 +8,8 @@ model from the subset. Subset runs are for tests (``run_test`` on synthetic data
 
 Run only after tuning/CV (Task 12) and the test-analysis code (Task 15) are merged.
 The pre-declared test analyses are imported *before* the lock is claimed, so a missing module
-stops the script without using up the one run.
+stops the script without using up the one run. Predictions and metrics are saved before
+analyses start. LOCK records analysis failures with their checkpoint and artifact.
 """
 from __future__ import annotations
 
@@ -29,22 +30,44 @@ def make_analyses():
     from flightdelay.analysis.explain import shap_summary
     from flightdelay.analysis.slices import slice_metrics
 
-    def analyses(*, checkpoint, predictions, test, feature_cols, best_model, estimator, out_dir):
-        h = f"{checkpoint:g}"
-        write_calibration_reports(predictions, checkpoint, out_dir)
-
-        p_cols = [c for c in predictions if c.startswith(f"p_{best_model}_s")]
-        pred = predictions.assign(p=predictions[p_cols].mean(axis=1))
-        local = pred["sched_dep_utc"].dt.tz_localize(None)
-        pred["week"] = local.dt.to_period("W").astype(str)
+    def write_slices(predictions, test, checkpoint, path):
+        pred = predictions.copy()
+        utc = pred["sched_dep_utc"].dt.tz_localize(None)
+        pred["week"] = utc.dt.to_period("W").astype(str)
         if "g1_hour_local" in pred:
             pred["hour_local"] = pred["g1_hour_local"]
+        if "g1_carrier" in test:
+            pred["carrier"] = test["g1_carrier"].array
 
-        by = [c for c in ["week", "origin", "hour_local", "g4_ts", "g4_snow", "g4_wx_missing"] if c in pred]
-        slice_metrics(pred, by=by).to_csv(out_dir / f"slices_T{h}h.csv", index=False)
+        by = [c for c in ["week", "origin", "carrier", "hour_local", "g4_ts", "g4_snow", "g4_wx_missing"]
+              if c in pred]
+        slices = []
+        for name in MODEL_NAMES:
+            p_cols = predictions.filter(regex=rf"^p_{name}_s\d+$").columns
+            if len(p_cols):
+                pred["p"] = predictions[p_cols].mean(axis=1, skipna=False)
+                slices.append(slice_metrics(pred, by=by).assign(model=name, checkpoint=checkpoint))
+        pd.concat(slices, ignore_index=True).to_csv(path, index=False)
 
+    def write_explanation(estimator, test, feature_cols, path):
         sample = test[feature_cols].sample(min(SHAP_ROWS, len(test)), random_state=0)
-        shap_summary(estimator, sample, out_dir / f"shap_{best_model}_T{h}h.png")
+        shap_summary(estimator, sample, path)
+
+    def analyses(*, checkpoint, predictions, test, feature_cols, best_model, estimator, out_dir):
+        h = f"{checkpoint:g}"
+        failures = []
+        artifacts = [
+            (f"calibration_T{h}h.png", write_calibration_reports, (predictions, checkpoint, out_dir)),
+            (f"slices_T{h}h.csv", write_slices, (predictions, test, checkpoint, out_dir / f"slices_T{h}h.csv")),
+            (f"shap_{best_model}_T{h}h.png", write_explanation,
+             (estimator, test, feature_cols, out_dir / f"shap_{best_model}_T{h}h.png")),
+        ]
+        for filename, write, args in artifacts:
+            try:
+                write(*args)
+            except Exception as exc:
+                failures.append({"artifact": filename, "error": f"{type(exc).__name__}: {exc}"})
+        return failures
 
     return analyses
 

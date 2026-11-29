@@ -128,6 +128,61 @@ def test_analyses_get_best_cv_model(setup):
     assert seen == [(h, "decision_tree") for h in cfg.checkpoint_hours]
 
 
+def test_failed_explanation_preserves_all_holdout_metrics(setup, monkeypatch, caplog):
+    from flightdelay.analysis import explain
+    from scripts.run_test import make_analyses
+
+    cfg = setup[0]
+    out = cfg.paths["reports"] / "test"
+    explanation = explain.shap_summary
+
+    def fail_first_explanation(estimator, sample, path):
+        # Both checkpoints must be scored and persisted before an explanation can run.
+        assert set(pd.read_csv(out / "test_metrics.csv")["checkpoint"]) == set(cfg.checkpoint_hours)
+        assert all((out / f"test_predictions_T{h}h.parquet").is_file() for h in cfg.checkpoint_hours)
+        if path.name == "shap_decision_tree_T6h.png":
+            raise RuntimeError("injected explanation failure")
+        return explanation(estimator, sample, path)
+
+    monkeypatch.setattr(explain, "shap_summary", fail_first_explanation)
+    metrics = _run(setup, analyses=make_analyses())
+
+    assert set(metrics["checkpoint"]) == set(cfg.checkpoint_hours)
+    assert len(pd.read_csv(out / "test_metrics.csv")) == len(metrics)
+    lock = json.loads((out / "LOCK").read_text())
+    assert lock["status"] == "complete"
+    assert lock["analysis_status"] == "incomplete"
+    assert lock["analysis_failures"] == [{
+        "checkpoint": 6, "artifact": "shap_decision_tree_T6h.png",
+        "error": "RuntimeError: injected explanation failure",
+    }]
+    assert "shap_decision_tree_T6h.png" in caplog.text
+    assert (out / "shap_decision_tree_T1h.png").is_file()
+    for h in cfg.checkpoint_hours:
+        assert (out / f"calibration_T{h}h.csv").is_file()
+        assert (out / f"slices_T{h}h.csv").is_file()
+    with pytest.raises(HoldoutAlreadyUsed):
+        _run(setup)
+
+
+def test_unexpected_analysis_callback_exception_is_isolated(setup):
+    attempted = []
+
+    def analyses(*, checkpoint, **kwargs):
+        attempted.append(checkpoint)
+        if checkpoint == 6:
+            raise RuntimeError("unexpected callback failure")
+
+    cfg = setup[0]
+    metrics = _run(setup, analyses=analyses)
+    assert attempted == list(cfg.checkpoint_hours)
+    assert set(metrics["checkpoint"]) == set(cfg.checkpoint_hours)
+    lock = json.loads((cfg.paths["reports"] / "test" / "LOCK").read_text())
+    assert lock["status"] == "complete"
+    assert lock["analysis_status"] == "incomplete"
+    assert lock["analysis_failures"][0]["artifact"] == "analysis_callback"
+
+
 def test_claim_lock_is_exclusive(tmp_path):
     claim_lock(tmp_path / "LOCK", {"a": 1}, force=False)
     with pytest.raises(HoldoutAlreadyUsed):

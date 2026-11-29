@@ -18,10 +18,13 @@ the future. So:
 * **What runs on test is fixed in advance:** the metrics of every model × seed × checkpoint, plus
   the analyses passed as ``analyses`` (calibration, weekly drift, slices, SHAP for the model with the
   best mean validation PR-AUC — chosen from CV, never from test).
+* Predictions and metrics are saved for every checkpoint before analyses start. LOCK tracks
+  scoring status and analysis status separately.
 """
 from __future__ import annotations
 
 import json
+import logging
 import os
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
@@ -34,6 +37,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from flightdelay.benchmark import atomic_output
 from flightdelay.config import REPO_ROOT, Config
 from flightdelay.evaluate import score
 from flightdelay.models.registry import build_model
@@ -43,6 +47,7 @@ TUNED_DIR = REPO_ROOT / "configs" / "tuned"
 META_COLS = ["flight_id", "sched_dep_utc", "origin", "late", "dep_delay_min"]
 # kept in the predictions file so the test-period slices need no second read of the features
 SLICE_COLS = ["g1_hour_local", "g4_ts", "g4_snow", "g4_wx_missing"]
+logger = logging.getLogger(__name__)
 
 
 class HoldoutAlreadyUsed(RuntimeError):
@@ -184,13 +189,14 @@ def run_test(
     force: bool = False,
     tuned_dir: Path = TUNED_DIR,
     cv_path: Path | None = None,
-    analyses: Callable[..., None] | None = None,
+    analyses: Callable[..., list[dict[str, str]] | None] | None = None,
 ) -> pd.DataFrame:
     """Score the test period once for every model × seed × checkpoint; return the metric rows.
 
     Writes ``reports/test/{test_metrics.csv, test_predictions_T{h}h.parquet, LOCK}``.
-    ``analyses`` (if given) is called once per checkpoint with keyword arguments
+    After scoring is saved, ``analyses`` is called once per checkpoint with keyword arguments
     ``checkpoint, predictions, test, feature_cols, best_model, estimator, out_dir``.
+    It may return records with an ``artifact`` and ``error`` for outputs that failed.
     """
     out_dir = cfg.paths["reports"] / "test"
     cv_path = Path(cv_path) if cv_path else cfg.paths["reports"] / "tables" / "cv_raw.csv"
@@ -226,7 +232,7 @@ def _scored_run(cfg, models, checkpoints, settings, best, force, analyses, out_d
     claim_lock(lock_path, info, force=force)
 
     # 3) refit on dev, score test
-    rows, n_test = [], {}
+    rows, n_test, pending = [], {}, {}
     for h in checkpoints:
         dev, test, cols = _load(cfg, h)
         n_test[_h(h)] = len(test)
@@ -240,18 +246,51 @@ def _scored_run(cfg, models, checkpoints, settings, best, force, analyses, out_d
                 rows.append(dict(model=m, checkpoint=h, seed=seed,
                                  **score(test["late"], p, test["dep_delay_min"]),
                                  fit_seconds=secs, n_train=n_train, n_test=len(test)))
-                if m == best[h] and seed == cfg.seeds[0]:
+                if analyses is not None and m == best[h] and seed == cfg.seeds[0]:
                     best_estimator = est
-        out_dir.mkdir(parents=True, exist_ok=True)
         pred.to_parquet(out_dir / f"test_predictions_T{_h(h)}h.parquet", index=False)
         if analyses is not None:
-            analyses(checkpoint=h, predictions=pred, test=test, feature_cols=cols,
-                     best_model=best[h], estimator=best_estimator, out_dir=out_dir)
+            pending[h] = (best_estimator, cols)
+        del dev, test, pred
 
     metrics = pd.DataFrame(rows)
     metrics.to_csv(out_dir / "test_metrics.csv", index=False)
 
     info.update(status="complete", n_test=n_test,
-                finished_utc=datetime.now(timezone.utc).isoformat(timespec="seconds"))
-    lock_path.write_text(json.dumps(info, indent=2), encoding="utf-8")
+                finished_utc=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                analysis_status="running" if analyses is not None else "skipped", analysis_failures=[])
+    _write_status(lock_path, info)
+    if analyses is not None:
+        _run_analyses(cfg, best, pending, analyses, out_dir, info)
     return metrics
+
+
+def _write_status(path: Path, info: dict) -> None:
+    with atomic_output(path) as temporary:
+        temporary.write_text(json.dumps(info, indent=2), encoding="utf-8")
+
+
+def _run_analyses(cfg, best, pending, analyses, out_dir, info) -> None:
+    lock_path = out_dir / "LOCK"
+    failures = info["analysis_failures"]
+    for h, (estimator, feature_cols) in pending.items():
+        artifact = "analysis_inputs"
+        try:
+            predictions = pd.read_parquet(out_dir / f"test_predictions_T{_h(h)}h.parquet")
+            test = pd.read_parquet(features_path(cfg, h), filters=[
+                ("sched_dep_utc", ">=", cfg.test_start), ("sched_dep_utc", "<=", cfg.test_end),
+            ]).reset_index(drop=True)
+            if not test["flight_id"].equals(predictions["flight_id"]):
+                raise ValueError("Holdout feature rows do not match the saved flight predictions")
+            artifact = "analysis_callback"
+            problems = analyses(checkpoint=h, predictions=predictions, test=test, feature_cols=feature_cols,
+                                best_model=best[h], estimator=estimator, out_dir=out_dir) or []
+        except Exception as exc:
+            problems = [{"artifact": artifact, "error": f"{type(exc).__name__}: {exc}"}]
+        for problem in problems:
+            failures.append({"checkpoint": h, **problem})
+            logger.warning("T-%sh analysis failed for %s: %s", _h(h), problem["artifact"], problem["error"])
+        if problems:
+            _write_status(lock_path, info)
+    info["analysis_status"] = "incomplete" if failures else "complete"
+    _write_status(lock_path, info)
