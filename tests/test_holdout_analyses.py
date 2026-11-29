@@ -71,3 +71,12 @@ def test_final_callback_writes_calibration_slices_and_shap(tmp_path):
     assert (slices.groupby(["model", "dimension"])["n_flights"].sum() == 4).all()
     assert (tmp_path / "calibration_T6h.png").is_file()
     assert (tmp_path / "shap_decision_tree_T6h.png").is_file()
+
+
+
+@pytest.mark.parametrize(("best_model", "rows"), [("lightgbm", 20_000), ("random_forest", 2_000)])
+def test_shap_sample_is_smaller_for_random_forest(best_model, rows):
+    """Tree SHAP on a 200-tree forest is ~0.085 s per row, so 20k rows would take ~30 min."""
+    from scripts.run_test import shap_rows
+
+    assert shap_rows(best_model) == rows
