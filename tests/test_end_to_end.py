@@ -112,6 +112,8 @@ def test_test_run_scores_every_model_once(pipeline):
     out = cfg.paths["reports"] / "test"
     lock = json.loads((out / "LOCK").read_text())
     assert lock["status"] == "complete"
+    assert lock["analysis_status"] == "complete"
+    assert lock["analysis_failures"] == []
     n_test = int(flights.sched_dep_utc.between(cfg.test_start, cfg.test_end).sum())
     assert lock["n_test"] == {str(h): n_test for h in cfg.checkpoint_hours}
     assert set(metrics["model"]) == set(MODEL_NAMES)
