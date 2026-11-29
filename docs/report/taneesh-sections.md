@@ -54,9 +54,13 @@ The May 2–June 30, 2024 holdout included 768,541 flights at each checkpoint an
 
 ### Feature-group contribution
 
+The 6h and 1h feature-ladder figures and findings are pending.
+
 At both benchmark checkpoints, the feature ladder refits each applicable model on cumulative groups. It starts with schedule (G1), then adds historical delay rates (G2), airport congestion (G3), weather (G4), and aircraft rotation (G5). Within a checkpoint, the ladder fixes the model settings, validation flights, folds, and seeds across the comparison. The majority baseline appears at every step, and the historical-rate baseline enters when G2 becomes available. The change from G2 to G3 measures the extra predictive value of the congestion features given schedule and history. Its size can depend on the model, checkpoint, and order of feature groups. [Feature ladder implementation](https://github.com/Oct8Hacker/flight-delay-prediction/blob/1971304ba53a0a61a6403226fb559fcd9d03350c/src/flightdelay/analysis/ladder.py)
 
 ### Sensitivity to prediction lead time
+
+The lead-time figure and findings across the five horizons are pending.
 
 The lead-time analysis compares 12h, 6h, 3h, 1h, and 30min. Each run uses the same development flights, labels, folds, seeds, and predictor columns across lead times, with features rebuilt using the information available at each checkpoint. The analysis keeps one set of tuned hyperparameters per model across all horizons. The default reference uses the 6h settings. This design tests how prediction quality changes as the available information changes. [Lead-time implementation](https://github.com/Oct8Hacker/flight-delay-prediction/blob/1971304ba53a0a61a6403226fb559fcd9d03350c/src/flightdelay/analysis/time_curve.py)
 
@@ -68,11 +72,11 @@ CatBoost had the lowest Brier score on the seed-averaged probabilities at both c
 
 ### Deliberate-leak check
 
-A development-only diagnostic refits the same model with and without one extra feature, the scheduled previous leg’s eventual arrival delay. The added value is deliberately available even when that arrival occurs after the prediction checkpoint. Both variants use the same folds, seeds, and settings. The comparison measures how future information can affect validation scores and records how many validation flights received a value observed after their checkpoint. [Deliberate-leak check](https://github.com/Oct8Hacker/flight-delay-prediction/blob/1971304ba53a0a61a6403226fb559fcd9d03350c/scripts/run_leak_canary.py)
+The development-only comparison of clean and deliberately leaky validation runs is documented in [Section 3.4, Evidence: deliberate breakages are caught](https://github.com/Oct8Hacker/flight-delay-prediction/blob/c38b67a0f1965880c0bac6f6e97f8751a841fc8c/docs/report/hrishabh_sections.md#34-evidence-deliberate-breakages-are-caught).
 
 ### Subgroup performance and SHAP
 
-The holdout runner scores model performance by week, departure airport, carrier, local departure hour, and available weather indicators. Sample counts and actual delay rates provide context for comparing groups. It also computes SHAP for the model selected by development PR-AUC at each checkpoint, ranking features by their mean absolute contribution on the scale reported by the explainer. The ranking describes the fitted model’s behavior. [Holdout analysis pipeline](https://github.com/Oct8Hacker/flight-delay-prediction/blob/1971304ba53a0a61a6403226fb559fcd9d03350c/scripts/run_test.py)
+The holdout runner scores model performance by week, departure airport, carrier, local departure hour, and available weather indicators. The subgroup and calibration analyses average each flight’s predicted probabilities across all three seeds. Sample counts and actual delay rates provide context for comparing groups. CatBoost was selected by development PR-AUC at both checkpoints. Each SHAP ranking explains the single CatBoost model fitted with seed 0 at that checkpoint, using mean absolute SHAP values on the model output scale. [Holdout analysis pipeline](https://github.com/Oct8Hacker/flight-delay-prediction/blob/1971304ba53a0a61a6403226fb559fcd9d03350c/scripts/run_test.py)
 
 Among flights scheduled in the 06:00 local hour, 8.65% departed late (38,261 flights), and CatBoost’s PR-AUC was 0.214 at 6h and 0.279 at 1h. For the 18:00 local hour, 40.51% departed late (46,302 flights), and PR-AUC was 0.666 at 6h and 0.851 at 1h. ROC-AUC was also higher in the evening slice at both checkpoints, from 0.651 in the morning to 0.720 in the evening at 6h and from 0.656 to 0.861 at 1h. The large difference in late rates matters when comparing PR-AUC across slices. [6h slice results](https://github.com/Oct8Hacker/flight-delay-prediction/blob/5333ecb9fe5944f36f0f33f1a5c8740b24bf812e/reports/test/slices_T6h.csv) · [1h slice results](https://github.com/Oct8Hacker/flight-delay-prediction/blob/5333ecb9fe5944f36f0f33f1a5c8740b24bf812e/reports/test/slices_T1h.csv)
 
