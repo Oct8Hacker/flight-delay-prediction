@@ -63,7 +63,8 @@ def _decision_tree(params, seed):
 
 
 def _random_forest(params, seed):
-    return _tree_pipeline(RandomForestClassifier(random_state=seed, **params))
+    # All cores: sklearn's forest is single-threaded by default; the fitted trees are the same.
+    return _tree_pipeline(RandomForestClassifier(random_state=seed, **{"n_jobs": -1, **params}))
 
 
 
