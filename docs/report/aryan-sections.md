@@ -67,7 +67,33 @@ Mean over 4 folds × 3 seeds; standard deviations are about ±0.007–0.009 for 
 
 ### Test period
 
-_To be filled in from `reports/tables/results_test.md` and `reports/test/` after the one-time run: test scores per model and checkpoint (mean ± std over seeds), the comparison with CV, calibration of the best model, the largest per-slice differences, and the SHAP ranking._
+The test period was opened once, after every setting and the best-model choice had been fixed. It contains 768,541 flights from 2 May to 30 June 2024, of which 27.7% left at least 15 minutes late. Scores are the mean over three seeds; the seed standard deviation is at most 0.002 for every model.
+
+| Model | T−6h ROC-AUC | T−6h PR-AUC | T−6h Brier | T−1h ROC-AUC | T−1h PR-AUC | T−1h Brier |
+|---|---|---|---|---|---|---|
+| **CatBoost** | **0.761** | **0.602** | **0.161** | **0.858** | **0.788** | **0.115** |
+| LightGBM | 0.758 | 0.600 | 0.162 | 0.857 | 0.787 | 0.116 |
+| XGBoost | 0.756 | 0.595 | 0.163 | 0.855 | 0.784 | 0.117 |
+| sklearn Gradient Boosting | 0.757 | 0.594 | 0.163 | 0.854 | 0.782 | 0.118 |
+| Random Forest | 0.756 | 0.591 | 0.166 | 0.853 | 0.780 | 0.119 |
+| AdaBoost | 0.734 | 0.557 | 0.182 | 0.835 | 0.748 | 0.150 |
+| Decision Tree | 0.731 | 0.556 | 0.172 | 0.838 | 0.758 | 0.123 |
+| Logistic Regression | 0.730 | 0.537 | 0.174 | 0.837 | 0.740 | 0.129 |
+| PCA + Logistic Regression | 0.729 | 0.534 | 0.176 | 0.830 | 0.730 | 0.133 |
+| Historical late rate | 0.686 | 0.436 | 0.192 | 0.686 | 0.436 | 0.192 |
+| Majority | 0.500 | 0.277 | 0.204 | 0.500 | 0.277 | 0.204 |
+
+**The validation choice held on unseen data.** CatBoost, selected on mean validation PR-AUC before the test period was opened, has the best ROC-AUC, PR-AUC and Brier score at both checkpoints, and the order of the models is the same as in cross-validation.
+
+**No sign of overfitting to the validation folds.** Test ROC-AUC is within about 0.01 of the cross-validation mean for every feature-based model (CatBoost 0.761 against 0.758 at T − 6 h, 0.858 against 0.849 at T − 1 h). PR-AUC is clearly higher on the test period, but so is the majority baseline (0.277 against 0.209): PR-AUC rises with the share of late flights, and the summer test months had more late flights than January to April. Relative to that baseline, CatBoost's PR-AUC is 2.2 times the random level at T − 6 h and 2.8 times at T − 1 h, below the cross-validation ratios (2.5 and 3.5): when more flights are late, the random level is higher and the same ranking skill gives a smaller ratio. ROC-AUC, which does not depend on the late rate, is the cleaner comparison.
+
+**The checkpoint effect is confirmed.** From T − 6 h to T − 1 h, CatBoost gains 0.097 ROC-AUC and 0.187 PR-AUC on the test period. The 10% of flights it flags as riskiest hold 33% of all delay minutes at T − 6 h and 45% at T − 1 h, against 10% for random flagging.
+
+**What drives the predictions.** SHAP values for CatBoost on 20,000 test flights show that at T − 6 h the most important inputs are the historical late rate for the carrier, origin and hour (G2), the inbound slack, i.e. the time between the earliest arrival of the incoming aircraft that is known at T and this flight's departure (G5) and the number of overdue departures at the origin (G3). At T − 1 h the previous flight's status takes over: the inbound slack is by far the most important input, followed by whether the previous flight has already arrived (G5), the historical late rate (G2) and the previous flight's arrival delay (G5); four of the top six inputs describe the previous flight. This matches the reason for the checkpoint effect.
+
+**Calibration.** At T − 6 h CatBoost's probabilities are slightly too low across the range (for example, flights given 25% left late 29% of the time), and the Brier score is worse than in cross-validation (0.161 against 0.134). The models learned a late rate of about 21% and were tested on months with about 28%, a seasonal shift that recalibration on recent data would correct. At T − 1 h calibration is close to the diagonal.
+
+**Where the model is weaker.** Per-slice results for CatBoost are stable across the nine test weeks (ROC-AUC 0.852–0.866 at T − 1 h). They are weakest for early-morning departures (6 am local: ROC-AUC 0.66 at both checkpoints), which are rarely late (9%) and have no earlier flight of the day for the aircraft, and for small slices such as Hawaiian Airlines (1,222 flights). Airports range from 0.83 (Detroit) to 0.88 (LaGuardia) at T − 1 h.
 
 ## Limitations
 

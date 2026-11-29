@@ -1,13 +1,14 @@
 """Compare predicted delay probabilities with observed delay frequencies."""
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from matplotlib.figure import Figure
 from sklearn.metrics import brier_score_loss
+
+from flightdelay.predictions import model_probability_columns
 
 
 def calibration_report(y, p) -> tuple[pd.DataFrame, float]:
@@ -40,11 +41,7 @@ def calibration_report(y, p) -> tuple[pd.DataFrame, float]:
 
 def write_calibration_reports(predictions: pd.DataFrame, checkpoint: float, out_dir: Path) -> None:
     """Write each model's curve and score for its seed-averaged probabilities."""
-    model_columns: dict[str, list[str]] = {}
-    for column in predictions.columns:
-        match = re.fullmatch(r"p_(.+)_s\d+", column)
-        if match:
-            model_columns.setdefault(match[1], []).append(column)
+    model_columns = model_probability_columns(predictions.columns)
     if not model_columns:
         raise ValueError("Expected model probabilities in p_<model>_s<seed> columns")
 

@@ -46,15 +46,44 @@ Full table with standard deviations, Brier score and delay-minutes captured: `py
 
 ### Test period (scored once)
 
-_Added after the one-time run: `reports/tables/results_test.{csv,md,tex}`, plus calibration, per-slice results
-and SHAP in `reports/test/`._
+768,541 flights from 2 May to 30 Jun 2024, never used for any decision; mean over 3 seeds (seed std ≤ 0.002).
+27.7% of test flights left late, against 20.9% in the validation months.
+
+| Model | T−6h ROC-AUC | T−6h PR-AUC | T−1h ROC-AUC | T−1h PR-AUC |
+|---|---|---|---|---|
+| **CatBoost** | **0.761** | **0.602** | **0.858** | **0.788** |
+| LightGBM | 0.758 | 0.600 | 0.857 | 0.787 |
+| XGBoost | 0.756 | 0.595 | 0.855 | 0.784 |
+| sklearn Gradient Boosting | 0.757 | 0.594 | 0.854 | 0.782 |
+| Random Forest | 0.756 | 0.591 | 0.853 | 0.780 |
+| AdaBoost | 0.734 | 0.557 | 0.835 | 0.748 |
+| Decision Tree | 0.731 | 0.556 | 0.838 | 0.758 |
+| Logistic Regression | 0.730 | 0.537 | 0.837 | 0.740 |
+| PCA + Logistic Regression | 0.729 | 0.534 | 0.830 | 0.730 |
+| Historical late rate | 0.686 | 0.436 | 0.686 | 0.436 |
+| Majority | 0.500 | 0.277 | 0.500 | 0.277 |
+
+- **The CV choice held:** CatBoost, picked on validation before the test was opened, is best on ROC-AUC,
+  PR-AUC and Brier at both checkpoints, and the model ranking matches CV.
+- **No overfitting:** test ROC-AUC is within ~0.01 of CV for every model. PR-AUC is higher on test only because
+  more flights were late (the majority baseline rises from 0.209 to 0.277 as well).
+- **Delay minutes:** the 10% of flights CatBoost flags as riskiest hold 33% of all delay minutes at T−6h and
+  45% at T−1h (10% for random flagging).
+- **What drives it (SHAP):** at T−6h, the carrier/airport/hour late rate (G2), the inbound slack (time from the
+  incoming aircraft's earliest arrival known at T to departure, G5) and overdue departures (G3) lead; at T−1h the
+  previous flight's status dominates (G5: inbound slack, whether it has arrived, its arrival delay).
+- **Calibration:** probabilities run slightly low on the test period (e.g. predicted 25% → observed 29% at T−6h),
+  because the summer late rate is higher than in training.
+
+Full tables with std, Brier and DMC@10: `reports/tables/results_test.{csv,md,tex}`; calibration, per-slice results
+and SHAP: `reports/test/`.
 
 ## Setup
 
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate   |  macOS/Linux: source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e ".[dev,ui]"
 pytest -q
 ```
 
@@ -108,6 +137,25 @@ PR-AUC. It uses that model's 6h tuned settings and the same development flights 
 horizons. To plot every model, use `--analysis time-curve --all-models --output-dir reports/analysis-all-models`.
 Use `--model` to select specific models or `--analysis ladder` to run only the ladder.
 The command checks the requested feature tables and tuned settings before starting any fits.
+
+## Dashboard
+
+A local Streamlit app to explore single test flights (predicted delay chance at 6 h and 1 h for every model, next to the observed outcome) and the calibration, feature-ladder and lead-time results. Install the UI extra, then launch it from the repository root and open http://localhost:8501.
+
+```bash
+python -m pip install -e ".[ui]"
+python -m streamlit run scripts/flight_delay_app.py
+```
+
+To demo the flight picker before the final holdout run, build the 6h and 1h feature
+tables and run `python scripts/build_ui_demo.py`. It fits logistic regression and
+LightGBM on a sample of training flights from the last development fold and saves
+predictions for later validation flights at both checkpoints. The dashboard labels
+these results **Development preview**. It also shows the feature ladder and lead-time
+reports from `scripts/run_analysis.py` when they are available. After the final-run
+lock records completion, the dashboard reads the holdout predictions and calibration
+from `reports/test/`. Keep the matching 6h and 1h feature tables in `data/processed/`
+so it can look up the carrier, destination, and airport congestion by flight ID.
 
 ## Repository layout
 
