@@ -35,6 +35,7 @@ def test_random_forest(features):
     model = build_model("random_forest", {"n_estimators": 3}, 17)
     model.fit(features, np.arange(len(features)) % 2)
     assert model["model"].random_state == 17
+    assert model["model"].n_jobs == -1  # all cores; results do not depend on it
     assert np.isfinite(model.predict_proba(features)).all()
 
 @pytest.mark.parametrize(
