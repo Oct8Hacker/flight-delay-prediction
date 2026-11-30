@@ -28,6 +28,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8", "jupyter", "nbconvert"]
 ui = ["streamlit>=1.55,<2", "altair>=5.5,<7"]
+report = ["markdown>=3.5"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
