@@ -8,8 +8,9 @@
 * ``{from: docs/report/x.md, section: "Heading"}``: that section of a member's file (up to the
   next heading of the same or higher level). Its own heading is replaced by the chapter heading,
   or by ``title:`` if given, and its sub-headings are shifted to fit.
-* ``{file: report/intro.md}``: a whole file.
-* ``{figure: path.png, caption: "..."}`` and ``{table: path.md, caption: "..."}``.
+* ``{file: report/references.md}``: a whole file.
+* ``{figure: path.png, caption: "..."}`` (optional ``width: 49%`` to put two side by side) and
+  ``{table: path.md, caption: "..."}``.
 * ``{todo: "what is missing", owner: Name}``: a visible placeholder.
 
 A missing file, section, figure or table never stops the build: it becomes a TODO box naming
@@ -121,7 +122,9 @@ def add_item(report: Report, item: dict, level: int, out_dir: Path, root: Path) 
         path = root / item["figure"]
         if path.is_file():
             cap = html.escape(item.get("caption", ""))
-            report.parts.append(f'\n<figure><img src="{_rel(path, out_dir)}" alt="{cap}">'
+            # ``width: 49%`` on two consecutive figures puts them side by side
+            style = f' class="half" style="width:{html.escape(item["width"])}"' if item.get("width") else ""
+            report.parts.append(f'\n<figure{style}><img src="{_rel(path, out_dir)}" alt="{cap}">'
                                 f"<figcaption>{cap}</figcaption></figure>\n")
         else:
             report.todo(f"figure {item['figure']}", owner)
@@ -166,6 +169,8 @@ code { font-size: 9pt; background: #f2f5f8; padding: 0 2px; }
 pre { background: #f2f5f8; padding: .5rem; overflow-x: auto; font-size: 8.5pt; }
 figure { margin: 1rem 0; text-align: center; break-inside: avoid; }
 figure img { max-width: 100%; max-height: 120mm; }
+figure.half { display: inline-block; vertical-align: top; margin: .5rem 0; }
+figure.half img { max-height: 70mm; }
 figcaption { font-size: 9pt; color: #4a5a6a; margin-top: .3rem; }
 .todo { border: 2px dashed #c0392b; background: #fdf0ee; color: #8e2a1f; padding: .5rem .7rem; margin: .7rem 0; }
 """
