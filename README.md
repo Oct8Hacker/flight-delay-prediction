@@ -15,7 +15,7 @@ previous flight.
 - **Models:** majority and historical-rate baselines, Decision Tree, Random Forest, Logistic Regression with and
   without PCA, AdaBoost, sklearn Gradient Boosting, XGBoost, LightGBM, CatBoost.
 - **Design & plan:** [`docs/superpowers/specs`](docs/superpowers/specs) · [`docs/superpowers/plans`](docs/superpowers/plans) ·
-  brief in [`docs/brief`](docs/brief) · report sections in [`docs/report`](docs/report).
+  brief in [`docs/brief`](docs/brief).
 
 ## Results
 

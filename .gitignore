@@ -21,3 +21,9 @@ handoffs/
 # built by scripts/build_report.py (commit the final PDF explicitly)
 report/report.html
 report/report.pdf
+
+# the report is built and submitted locally, never kept on GitHub
+/report/
+/docs/report/
+/scripts/build_report.py
+/tests/test_build_report.py
