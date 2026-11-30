@@ -80,7 +80,8 @@ chapters:
         section: Historical delay rates
         owner: Om
       - title: "G3: airport congestion"
-        todo: "G3 congestion features: windows, overdue departures, why the raw schedule is used"
+        from: docs/report/taneesh-sections.md
+        section: Airport congestion (G3)
         owner: Taneesh
       - title: "G4: weather"
         from: docs/report/tanuj-sections.md
@@ -97,18 +98,25 @@ chapters:
         section: Model setup
         owner: Om
       - title: Boosting models
-        todo: "AdaBoost, sklearn GB, XGBoost, LightGBM, CatBoost: encodings, categorical handling, search spaces"
+        from: docs/report/taneesh-sections.md
+        section: Boosting models
         owner: Taneesh
       - title: Tuning and evaluation
         from: docs/report/history-and-model-methods.md
         section: Tuning and evaluation protocol
         owner: Om
       - title: Decision-tree depth and pruning
-        todo: "Validation PR-AUC against max_depth and ccp_alpha from the tuning studies (brief: depth and pruning choices justified)"
+        from: docs/report/history-and-model-methods.md
+        section: Decision-tree depth and pruning
         owner: Om
+      - figure: reports/figures/dt_pruning_curve.png
+        caption: "Decision tree: validation PR-AUC against depth and cost-complexity pruning (tuning trials)."
       - title: PCA and explained variance
-        todo: "Cumulative explained variance and PR-AUC against n_components, with LR without PCA as reference (brief: explained-variance analysis)"
-        owner: Om / Aryan
+        from: docs/report/history-and-model-methods.md
+        section: PCA and explained variance
+        owner: Om
+      - figure: reports/figures/pca_explained_variance.png
+        caption: "PCA: cumulative explained variance, and validation PR-AUC against the variance kept, with logistic regression without PCA as reference."
 
   - title: Results
     items:
@@ -118,30 +126,47 @@ chapters:
 
   - title: Extra analysis
     items:
-      - title: Information ladder
-        todo: "PR-AUC as G1 to G5 are added cumulatively, at both checkpoints (run_analysis.py --analysis ladder)"
+      - title: "Information ladder: which information helps"
+        from: docs/report/taneesh-sections.md
+        section: Feature-group contribution
         owner: Taneesh
+      - figure: reports/analysis/ladder_T6h.png
+        caption: "Feature ladder at T − 6 h: validation ROC-AUC and PR-AUC as G1 to G5 are added (mean ± std, 4 folds × 3 seeds)."
+      - figure: reports/analysis/ladder_T1h.png
+        caption: "Feature ladder at T − 1 h."
       - title: Signal against time to departure
-        todo: "Best model at T = 12, 6, 3, 1 and 0.5 h (run_analysis.py --analysis time-curve)"
+        from: docs/report/taneesh-sections.md
+        section: Sensitivity to prediction lead time
+        owner: Taneesh
+      - figure: reports/analysis/time_curve.png
+        caption: "CatBoost validation scores at 12, 6, 3, 1 and 0.5 h before departure, same flights and settings."
         owner: Taneesh
       - title: "Novel metric: delay minutes captured at 10%"
-        todo: "Definition, why it matters, results from results_test (DMC@10)"
+        from: docs/report/taneesh-sections.md
+        section: Delay minutes captured at 10% (DMC@10)
         owner: Taneesh
       - title: Leakage canary
-        todo: "Scores with a deliberately leaky previous-arrival feature against the clean model (run_leak_canary.py)"
+        from: docs/report/taneesh-sections.md
+        section: Deliberate-leak check
         owner: Taneesh
+      - figure: reports/analysis/canary_lightgbm_T6h.png
+        caption: "LightGBM at T − 6 h: clean features against the same features plus a deliberately leaky previous-arrival delay."
       - title: Calibration on the test period
-        figure: reports/test/calibration_T6h.png
+        from: docs/report/taneesh-sections.md
+        section: Calibration
+        owner: Taneesh
+      - figure: reports/test/calibration_T6h.png
         caption: "Reliability diagram of every model on the test period, T − 6 h."
       - figure: reports/test/calibration_T1h.png
         caption: "Reliability diagram of every model on the test period, T − 1 h."
-      - title: What drives the best model
-        figure: reports/test/shap_catboost_T6h.png
+      - title: Subgroups and what drives the best model
+        from: docs/report/taneesh-sections.md
+        section: Subgroup performance and SHAP
+        owner: Taneesh
+      - figure: reports/test/shap_catboost_T6h.png
         caption: "Mean absolute SHAP value of CatBoost's inputs on 20,000 test flights, T − 6 h."
       - figure: reports/test/shap_catboost_T1h.png
         caption: "Mean absolute SHAP value of CatBoost's inputs on 20,000 test flights, T − 1 h."
-      - todo: "Discussion of calibration, slices (week, airport, carrier, hour, weather) and SHAP"
-        owner: Taneesh
 
   - title: Limitations
     items:
