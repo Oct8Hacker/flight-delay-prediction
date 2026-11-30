@@ -1,4 +1,4 @@
-"""The README's builder guide: its example runs as written and passes the leak checks.
+"""The builder guide in docs/development-notes.md: its example runs as written and passes the leak checks.
 
 The old example counted scheduled departures from the cleaned flights table, which has the
 cancelled flights removed. Whether a flight not departed by T will be cancelled is not known
@@ -37,7 +37,7 @@ OLD_EXAMPLE = textwrap.dedent('''
 
 
 def _guide_blocks():
-    text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    text = (REPO_ROOT / "docs" / "development-notes.md").read_text(encoding="utf-8")
     section = text.split(SECTION, 1)[1].split("\n## ", 1)[0]
     return re.findall(r"```python\n(.*?)```", section, flags=re.S)
 
@@ -49,10 +49,10 @@ def test_guide_has_the_example_and_the_leak_check_snippet():
 
 
 def test_guide_code_runs_as_written():
-    """The example builder, then the leak-check snippet, exactly as the README shows them."""
+    """The example builder, then the leak-check snippet, exactly as the notes show them."""
     example, snippet = _guide_blocks()
     namespace = {}
-    exec(example, namespace)  # noqa: S102 - our own README
+    exec(example, namespace)  # noqa: S102 - our own docs
     exec(snippet, namespace)  # noqa: S102 - raises LeakError if the example leaks
 
 
