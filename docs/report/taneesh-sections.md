@@ -54,15 +54,30 @@ The May 2–June 30, 2024 holdout included 768,541 flights at each checkpoint an
 
 ### Feature-group contribution
 
-The 6h and 1h feature-ladder figures and findings are pending.
+At both benchmark checkpoints, we refitted CatBoost and logistic regression as we added groups in order. We started with schedule (G1), then added historical delay rates (G2), airport congestion (G3), weather (G4), and aircraft rotation (G5). Within each model and checkpoint, the tuned settings, validation flights, four chronological folds, and three seeds were held fixed. Each entry below is the change in mean validation PR-AUC from the preceding step. [Ladder summary](https://github.com/Oct8Hacker/flight-delay-prediction/blob/069268bc3ddb3e6bf012c7f587107af842820eab/reports/analysis/ladder_summary.csv)
 
-At both benchmark checkpoints, the feature ladder refits each applicable model on cumulative groups. It starts with schedule (G1), then adds historical delay rates (G2), airport congestion (G3), weather (G4), and aircraft rotation (G5). Within a checkpoint, the ladder fixes the model settings, validation flights, folds, and seeds across the comparison. The majority baseline appears at every step, and the historical-rate baseline enters when G2 becomes available. The change from G2 to G3 measures the extra predictive value of the congestion features given schedule and history. Its size can depend on the model, checkpoint, and order of feature groups. [Feature ladder implementation](https://github.com/Oct8Hacker/flight-delay-prediction/blob/1971304ba53a0a61a6403226fb559fcd9d03350c/src/flightdelay/analysis/ladder.py)
+| Model | Checkpoint | Add G2 history | Add G3 congestion | Add G4 weather | Add G5 rotation |
+| --- | --- | ---: | ---: | ---: | ---: |
+| CatBoost | 6h | +0.0132 | +0.0565 | +0.0072 | +0.1304 |
+| CatBoost | 1h | +0.0119 | +0.1166 | +0.0024 | +0.2722 |
+| Logistic regression | 6h | +0.0242 | +0.0388 | +0.0052 | +0.0733 |
+| Logistic regression | 1h | +0.0238 | +0.0977 | +0.0044 | +0.2315 |
+
+Rotation produced the largest gain for both models at both checkpoints. CatBoost gained 0.1304 PR-AUC at 6h and 0.2722 at 1h. Congestion made the second-largest contribution in all four comparisons, with a larger gain at 1h for both models. Weather added 0.0024 to 0.0072 PR-AUC once schedule, history, and congestion were available. These gains describe the value of each group given the groups already included in this order.
 
 ### Sensitivity to prediction lead time
 
-The lead-time figure and findings across the five horizons are pending.
+We selected CatBoost using mean PR-AUC from the 6h development benchmark and kept its 6h tuned settings fixed across all five horizons. At each horizon, we refitted the model using features available at that checkpoint. The 5,849,747 eligible development flights, their labels, the predictor columns, the four chronological validation folds, and the three seeds were the same across horizons. [Lead-time implementation](https://github.com/Oct8Hacker/flight-delay-prediction/blob/1971304ba53a0a61a6403226fb559fcd9d03350c/src/flightdelay/analysis/time_curve.py)
 
-The lead-time analysis compares 12h, 6h, 3h, 1h, and 30min. Each run uses the same development flights, labels, folds, seeds, and predictor columns across lead times, with features rebuilt using the information available at each checkpoint. The analysis keeps one set of tuned hyperparameters per model across all horizons. The default reference uses the 6h settings. This design tests how prediction quality changes as the available information changes. [Lead-time implementation](https://github.com/Oct8Hacker/flight-delay-prediction/blob/1971304ba53a0a61a6403226fb559fcd9d03350c/src/flightdelay/analysis/time_curve.py)
+| Lead time | ROC-AUC (mean ± SD) | PR-AUC (mean ± SD) |
+| --- | ---: | ---: |
+| 12h | 0.7351 ± 0.0134 | 0.4812 ± 0.0427 |
+| 6h | 0.7582 ± 0.0086 | 0.5267 ± 0.0441 |
+| 3h | 0.8101 ± 0.0078 | 0.6427 ± 0.0431 |
+| 1h | 0.8482 ± 0.0071 | 0.7220 ± 0.0367 |
+| 30min | 0.8639 ± 0.0070 | 0.7650 ± 0.0315 |
+
+Both mean scores improved at every later checkpoint. The largest gain between adjacent checkpoints was from 6h to 3h, when PR-AUC rose by 0.1160 and ROC-AUC by 0.0519. Moving from 1h to 30min added another 0.0430 PR-AUC. For this model, predictions became more informative closer to departure, while the longer horizons provided more advance notice. The figure shows the mean and one sample standard deviation across the 12 fold–seed runs at each checkpoint.
 
 ### Calibration
 
